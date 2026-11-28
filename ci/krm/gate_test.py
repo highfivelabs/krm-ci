@@ -303,6 +303,118 @@ class Comment(unittest.TestCase):
         self.assertLessEqual(len(gate.render_comment(SHA, v, fp, {}, "u")), gate.MAX_COMMENT)
 
 
+def failed(result="", **over):
+    """A failed `claude -p --output-format json` result, as krm-review saw them."""
+    r = {"type": "result", "subtype": "success", "is_error": True, "result": result,
+         "api_error_status": None, "terminal_reason": "api_error", "duration_ms": 50}
+    r.update(over)
+    return r
+
+
+class RunFailure(unittest.TestCase):
+    c = gate.Classification(files=1, changed_lines=10)
+
+    def cause(self, result, exit_code=None, job="", c=None):
+        v = gate.decide_verdict(result, c or self.c, exit_code=exit_code, job_result=job)
+        self.assertEqual(v.state, "error")
+        self.assertFalse(v.passed)
+        self.assertLessEqual(len(v.description), 140)
+        self.assertTrue(v.next_step)
+        return v
+
+    def test_each_cause(self):
+        for result, exit_code, job, want in [
+            (failed("Not logged in · Please run /login"), 1, "", "auth"),
+            (failed("Invalid API key · Fix external API key"), 1, "", "auth"),
+            (failed("OAuth token has expired"), 1, "", "auth"),
+            (failed("x", api_error_status=401), 1, "", "auth"),
+            (failed("Claude AI usage limit reached|1764374400"), 1, "", "limit"),
+            (failed("API Error: 429", api_error_status=429), 1, "", "limit"),
+            (failed("API Error: 529 Overloaded"), 1, "", "overloaded"),
+            (failed("API Error", api_error_status=500), 1, "", "overloaded"),
+            ({"subtype": "error_max_budget_usd", "is_error": True}, 1, "", "budget"),
+            ({"subtype": "error_max_turns", "is_error": True}, 1, "", "turns"),
+            ({}, 124, "", "timeout"),
+            (None, 124, "", "timeout"),
+            ({}, 1, "", "no_output"),
+            ({}, None, "failure", "job"),
+            (review_out(), None, "failure", "job"),
+            (failed("something odd"), 1, "", "error"),
+            ({"subtype": "error_during_execution", "is_error": True}, 1, "", "error"),
+        ]:
+            with self.subTest(want=want, result=result):
+                self.assertEqual(self.cause(result, exit_code, job).cause, want)
+
+    def test_status_names_the_cause(self):
+        v = self.cause(failed("Not logged in · Please run /login"), 1)
+        self.assertEqual(v.description, "Security review did not complete: Claude Code is not signed in")
+        self.assertEqual(v.message, "Not logged in · Please run /login")
+        self.assertIn("won't help", v.next_step)
+
+    def test_retryable_causes_say_review_again(self):
+        for r in [failed("usage limit reached"), failed("Overloaded"), {}]:
+            self.assertIn("`/review` again", self.cause(r, 1).next_step)
+
+    def test_message_is_redacted(self):
+        key = "sk-ant-oat01-" + "z" * 40
+        v = gate.decide_verdict(failed(f"bad token {key} and topsecretvalue"), self.c, ["topsecretvalue"], exit_code=1)
+        self.assertNotIn(key, v.message)
+        self.assertNotIn("topsecretvalue", v.message)
+
+    def test_model_prose_is_never_quoted(self):
+        r = review_out()
+        r["result"] = "the model's own words"
+        self.assertEqual(self.cause(r, None, "failure").message, "review job: failure")
+
+    def test_review_workflow_change_cannot_review_itself(self):
+        c = gate.Classification(sensitive=[gate.REVIEW_WORKFLOW, "go.mod"])
+        v = self.cause(failed("Not logged in · Please run /login"), 1, c=c)
+        self.assertIn("default branch's copy", v.next_step)
+        self.assertIn("merges it without this review", v.next_step)
+
+    def test_malformed_says_review_again(self):
+        v = gate.decide_verdict({"subtype": "success", "is_error": False, "structured_output": {}}, self.c)
+        self.assertEqual((v.state, v.cause), ("error", "malformed"))
+        self.assertIn("`/review` again", v.next_step)
+
+
+class CommentByState(unittest.TestCase):
+    sens = {"sensitive": [".github/workflows/hfl-review.yml"]}
+
+    def body(self, v, classification, fp=None):
+        return gate.render_comment(SHA, json.loads(json.dumps(gate.asdict(v))), fp, classification, "u")
+
+    def test_failed_run_says_why_and_not_live(self):
+        v = gate.decide_verdict(failed("Not logged in · Please run /login"),
+                                gate.Classification(sensitive=self.sens["sensitive"]), exit_code=1)
+        body = self.body(v, self.sens, fp={"is_error": True, "result": "Not logged in"})
+        self.assertIn("Claude Code is not signed in", body)
+        self.assertIn("> Not logged in · Please run /login", body)
+        self.assertIn("default branch's copy", body)
+        self.assertNotIn("/ok-to-test-live", body)
+        self.assertNotIn("sensitive=ok", body)
+        self.assertNotIn("First-pass", body)
+        self.assertNotIn("cut off", body)
+
+    def test_blocked_says_push_not_live(self):
+        v = gate.decide_verdict(review_out(verdict="fail"), gate.Classification(sensitive=["go.mod"]))
+        body = self.body(v, {"sensitive": ["go.mod"]})
+        self.assertIn("the reviewer's verdict is fail", body)
+        self.assertIn("push", body)
+        self.assertNotIn("/ok-to-test-live", body)
+
+    def test_pass_sensitive_command_carries_sensitive_ok(self):
+        v = gate.decide_verdict(review_out(), gate.Classification(sensitive=["go.mod"]))
+        body = self.body(v, {"sensitive": ["go.mod"]})
+        self.assertIn(f"`/ok-to-test-live sha={SHA} sensitive=ok`", body)
+        self.assertIn("`go.mod`", body)
+
+    def test_pass_plain_command(self):
+        body = self.body(gate.decide_verdict(review_out(), gate.Classification()), {"sensitive": []})
+        self.assertIn(f"`/ok-to-test-live sha={SHA}`", body)
+        self.assertNotIn("sensitive", body)
+
+
 def fullpr(assoc="CONTRIBUTOR", state="open", draft=False):
     return {"number": 7, "state": state, "draft": draft, "author_association": assoc,
             "head": {"sha": SHA, "repo": {"full_name": "someone/fork"}}, "base": {"sha": OTHER}}
@@ -410,6 +522,19 @@ class CLI(unittest.TestCase):
             r = self.run_cli("verdict", "--claude", bad, "--classify", cl)
             self.assertEqual(r.returncode, 1)
             self.assertEqual(json.loads(r.stdout)["state"], "error")
+
+    def test_verdict_cli_exit_and_job(self):
+        with tempfile.TemporaryDirectory() as d:
+            cl = self.write(d, "c.json", gate.Classification().__dict__)
+            missing = os.path.join(d, "none.json")
+            ex = os.path.join(d, "security.exit")
+            with open(ex, "w") as fh:
+                fh.write("124\n")
+            r = self.run_cli("verdict", "--claude", missing, "--classify", cl, "--exit-file", ex)
+            self.assertEqual(json.loads(r.stdout)["cause"], "timeout")
+            r = self.run_cli("verdict", "--claude", missing, "--classify", cl,
+                             "--exit-file", os.path.join(d, "nope"), "--job-result", "failure")
+            self.assertEqual(json.loads(r.stdout)["cause"], "job")
 
     def test_live_roundtrip(self):
         with tempfile.TemporaryDirectory() as d:

@@ -235,6 +235,33 @@ and its result is the commit status `hfl/security-review`. The **first**
 pass uses Sonnet and is advisory. Both go into one comment that is edited
 in place on every run.
 
+**The comment says what to do next, by outcome (HFL-882):**
+
+- **Passed:** it gives the exact `/ok-to-test-live` command. When the change
+  touches sensitive paths, the command already carries `sensitive=ok`, and
+  the comment lists the paths a maintainer reads first.
+- **Blocked:** it shows the findings and says to push a fix. It never gives
+  the live command, because a live run needs the review to pass.
+- **Didn't complete:** `gate.py` names the cause from Claude Code's JSON
+  result, its exit code (`security.exit`; 124 means it timed out) and the
+  job's result. It quotes Claude Code's message, redacted. Then it says
+  whether `/review` again will help. The commit status carries the cause as
+  well.
+
+  | Cause | `/review` again? |
+  | --- | --- |
+  | not signed in | no: fix the token, or the callers' krm-ci pin |
+  | usage limit reached | yes, after the reset |
+  | API unavailable | yes, in a few minutes |
+  | spending cap | no: split the PR, or raise the cap |
+  | out of turns | no: split the PR |
+  | time limit | no: split the PR |
+  | no output, or job failure | yes |
+  | malformed answer | yes |
+
+  A pull request that changes `hfl-review.yml` can't fix its own review,
+  since `/review` runs the default branch's copy; the comment says so.
+
 **When it runs: behind a comment, so nobody can run up the cost.**
 
 - Pull requests from organisation members are reviewed on every push, when

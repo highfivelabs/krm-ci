@@ -191,21 +191,104 @@ class Verdict:
     description: str  # <= 140 chars, for the commit status
     reasons: list[str]
     review: dict  # the redacted review, for the comment
+    # Why a run that did not complete stopped, for the comment (error only):
+    # a RUN_FAILURES key, Claude Code's own message, and what to do next.
+    cause: str = ""
+    message: str = ""
+    next_step: str = ""
 
 
-def decide_verdict(claude_result: dict, c: Classification, secrets: list[str] | None = None) -> Verdict:
+# Why a review run stops before it has a verdict: (what happened, for the
+# status and comment; what to do next). Classified from the JSON
+# `claude -p --output-format json` prints, its exit code, and the job result.
+RUN_FAILURES = {
+    "auth": ("Claude Code is not signed in",
+             "Check the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token` makes a new one), and that the "
+             "default branch's callers pin krm-ci v1.2.7 or later (earlier releases ran `--bare`, which "
+             "ignores the token). `/review` again won't help until one of those changes."),
+    "limit": ("the subscription's usage limit was reached",
+              "Comment `/review` again once the limit resets."),
+    "overloaded": ("the Claude API was unavailable",
+                   "Comment `/review` again in a few minutes."),
+    "budget": ("the review hit its spending cap",
+               "Split the pull request, or raise `max-budget-usd` in the caller. `/review` again stops in the same place."),
+    "turns": ("the review ran out of turns",
+              "Split the pull request. `/review` again usually stops in the same place."),
+    "timeout": ("the review ran past its time limit",
+                "Split the pull request. `/review` again usually times out again."),
+    "no_output": ("Claude Code exited without a result",
+                  "Comment `/review` again. If it repeats, the Run's log has Claude Code's exit."),
+    "job": ("the review job stopped before Claude Code finished",
+            "Comment `/review` again. If it repeats, the Run's log shows the step that failed."),
+    "malformed": ("the review's answer did not match its schema",
+                  "Comment `/review` again. If it repeats, the reviewer's prompt or schema needs a look."),
+    "error": ("Claude Code reported an error",
+              "Comment `/review` again. If it repeats, start from Claude Code's message above."),
+}
+
+_AUTH = re.compile(r"not logged in|/login|invalid api key|oauth|authenticat|unauthori[sz]ed|invalid.*credential", re.I)
+_LIMIT = re.compile(r"usage limit|rate.?limit|limit reached|too many requests|out of (?:extra )?usage", re.I)
+_OVERLOADED = re.compile(r"overloaded|internal server error|service unavailable|bad gateway|ECONNRESET|ETIMEDOUT", re.I)
+
+
+def classify_run_failure(claude_result, exit_code: int | None = None, job_result: str = "") -> str:
+    """Name why a run produced no verdict: a RUN_FAILURES key."""
+    job_failed = bool(job_result) and job_result != "success"
+    if not isinstance(claude_result, dict) or not claude_result:
+        return "timeout" if exit_code == 124 else "job" if job_failed else "no_output"
+    subtype = str(claude_result.get("subtype") or "")
+    if subtype == "error_max_budget_usd":
+        return "budget"
+    if subtype == "error_max_turns":
+        return "turns"
+    status = claude_result.get("api_error_status")
+    status = status if isinstance(status, int) else 0
+    msg = str(claude_result.get("result") or "")
+    if status in (401, 403) or _AUTH.search(msg):
+        return "auth"
+    if status == 429 or _LIMIT.search(msg):
+        return "limit"
+    if status >= 500 or _OVERLOADED.search(msg):
+        return "overloaded"
+    if exit_code == 124:
+        return "timeout"
+    return "job" if job_failed and not claude_result.get("is_error") else "error"
+
+
+def _run_failure(claude_result, exit_code, job_result, c: Classification, secrets: list[str]) -> Verdict:
+    cause = classify_run_failure(claude_result, exit_code, job_result)
+    what, next_step = RUN_FAILURES[cause]
+    message = ""
+    if isinstance(claude_result, dict) and claude_result.get("result") and (claude_result.get("is_error") or claude_result.get("subtype") != "success"):
+        message = redact(str(claude_result["result"]), secrets).strip()[:300]
+    elif cause == "job":
+        message = f"review job: {job_result}"
+    elif exit_code not in (None, 0):
+        message = f"claude exited {exit_code}"
+    if cause == "auth" and REVIEW_WORKFLOW in c.sensitive:
+        next_step = (f"This pull request changes `{REVIEW_WORKFLOW}`, but `/review` runs the default branch's copy, "
+                     "so the change can't fix its own review. A maintainer reads the change and merges it without "
+                     "this review; `/review` works on other pull requests once it lands.")
+    return Verdict(False, "error", f"Security review did not complete: {what}"[:140], [what], {},
+                   cause=cause, message=message, next_step=next_step)
+
+
+def decide_verdict(claude_result: dict, c: Classification, secrets: list[str] | None = None,
+                   exit_code: int | None = None, job_result: str = "") -> Verdict:
     """claude_result: the JSON `claude -p --output-format json --json-schema`
     prints. Passing needs every one of: the run succeeded, the structured
     output is well formed, the model's verdict is pass, no critical or high
     finding, and no live risk flagged. Anything else fails; a malformed run is
-    an error, not a pass."""
+    an error, not a pass, and says why it stopped (RUN_FAILURES)."""
     secrets = secrets or []
-    if not isinstance(claude_result, dict) or claude_result.get("is_error") or claude_result.get("subtype") != "success":
-        return Verdict(False, "error", "Security review did not complete", ["the review run failed or was cut off"], {})
+    if (job_result and job_result != "success") or not isinstance(claude_result, dict) \
+            or claude_result.get("is_error") or claude_result.get("subtype") != "success":
+        return _run_failure(claude_result, exit_code, job_result, c, secrets)
     out = claude_result.get("structured_output")
     problems = _schema_problems(out)
     if problems:
-        return Verdict(False, "error", "Security review returned malformed output", problems, {})
+        return Verdict(False, "error", "Security review returned malformed output", problems, {},
+                       cause="malformed", message="; ".join(problems)[:300], next_step=RUN_FAILURES["malformed"][1])
     out = redact(out, secrets)
     reasons = []
     if out["verdict"] != "pass":
@@ -577,6 +660,12 @@ def render_comment(sha: str, verdict: dict, first_pass: dict | None, classificat
     icon = {"success": "✅", "failure": "⛔", "error": "⚠️"}.get(v.get("state"), "⚠️")
     lines = [COMMENT_MARKER, f"### {icon} Automated review of `{sha[:12]}`", ""]
     lines.append(f"**Security review** (`{REVIEW_CONTEXT}`): {_safe(v.get('description'))}")
+    state = v.get("state")
+    if state == "error" and v.get("cause"):
+        if v.get("message"):
+            lines += ["", "Claude Code said:", "", "> " + _safe(v["message"]).replace("\n", "\n> ")]
+        lines += ["", f"**Next:** {_safe(v.get('next_step'))} [Run]({run_url})"]
+        return "\n".join(lines)
     for r in v.get("reasons") or []:
         lines.append(f"- {_safe(r)}")
     review = v.get("review") or {}
@@ -588,11 +677,12 @@ def render_comment(sha: str, verdict: dict, first_pass: dict | None, classificat
         for f in findings:
             where = f"`{_safe(f.get('file'))}:{f.get('line')}`" if f.get("file") else ""
             lines.append(f"| {_safe(f.get('severity'))} | {where} | **{_safe(f.get('title'))}**: {_safe(f.get('detail'))} |".replace("\n", " "))
-    if classification.get("sensitive"):
-        lines += ["", f"Sensitive paths changed ({len(classification['sensitive'])}): "
-                  + ", ".join(f"`{_safe(p)}`" for p in classification["sensitive"][:20])
-                  + ". A live run needs `sensitive=ok` on the command once a maintainer has read them."]
-    if first_pass:
+    sensitive = classification.get("sensitive") or []
+    if state == "success" and sensitive:
+        lines += ["", f"Sensitive paths changed ({len(sensitive)}): "
+                  + ", ".join(f"`{_safe(p)}`" for p in sensitive[:20])
+                  + ". A maintainer reads them before the live run, and the command below says so with `sensitive=ok`."]
+    if first_pass and (first_pass.get("summary") or first_pass.get("findings")):
         fp = redact(first_pass, [])
         lines += ["", "<details><summary><b>First-pass review</b> (advisory)</summary>", ""]
         if fp.get("summary"):
@@ -601,9 +691,14 @@ def render_comment(sha: str, verdict: dict, first_pass: dict | None, classificat
             lines.append(f"- **{_safe(f.get('severity'))}** `{_safe(f.get('file'))}:{f.get('line')}`: "
                          f"**{_safe(f.get('title'))}**: {_safe(f.get('detail'))}".replace("\n", " "))
         lines += ["", "</details>"]
-    lines += ["", f"A maintainer can run the live tests on this exact commit with `/ok-to-test-live sha={sha}` "
-              "(add `kinds=A,B` to limit them). It needs this review to pass and the live environment's approval. "
-              f"[Run]({run_url})"]
+    if state == "success":
+        cmd = f"/ok-to-test-live sha={sha}" + (" sensitive=ok" if sensitive else "")
+        lines += ["", f"A maintainer can run the live tests on this exact commit with `{cmd}` "
+                  f"(add `kinds=A,B`{' before `sensitive=ok`' if sensitive else ''} to limit them). It needs the live environment's approval. "
+                  f"[Run]({run_url})"]
+    else:
+        lines += ["", "**Next:** fix what's above and push. A member's pull request is reviewed again on each push; "
+                  f"otherwise comment `/review`. Live tests need this review to pass. [Run]({run_url})"]
     body = "\n".join(lines)
     return body if len(body) <= MAX_COMMENT else body[: MAX_COMMENT - 40] + "\n\n…(truncated)"
 
@@ -625,6 +720,8 @@ def main(argv=None) -> int:
     a.add_argument("--claude", required=True)
     a.add_argument("--classify", required=True)
     a.add_argument("--redact-env", nargs="*", default=[])
+    a.add_argument("--exit-file", help="a file holding claude's exit code (124: timed out)")
+    a.add_argument("--job-result", default="", help="the review job's result (needs.review.result)")
     a = sub.add_parser("live")
     a.add_argument("--event", required=True)
     a.add_argument("--pr", required=True)
@@ -675,7 +772,15 @@ def main(argv=None) -> int:
                 result = _load(args.claude)
             except (OSError, ValueError):
                 result = {}
-            v = decide_verdict(result, c, [os.environ.get(n, "") for n in args.redact_env])
+            exit_code = None
+            if args.exit_file:
+                try:
+                    with open(args.exit_file, encoding="utf-8") as fh:
+                        exit_code = int(fh.read().strip())
+                except (OSError, ValueError):
+                    exit_code = None
+            v = decide_verdict(result, c, [os.environ.get(n, "") for n in args.redact_env],
+                               exit_code=exit_code, job_result=args.job_result)
             print(json.dumps(asdict(v)))
             return 0 if v.passed else 1
         if args.cmd == "live":
