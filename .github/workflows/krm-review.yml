@@ -15,7 +15,8 @@
 #   review  reads the pull request **as data**, never running any of it.
 #           The head is checked out into pr/ with no credentials, its agent
 #           configuration (.claude/, .mcp.json) deleted, and Claude Code
-#           runs with --bare, no setting sources, read-only tools confined to
+#           runs with no setting sources, hooks, MCP or CLAUDE.md (--bare
+#           with an API key), read-only tools confined to
 #           the checkout, no shell and no network tools. It runs two passes:
 #             security    (blocking for live runs) ci/krm/review/security.md
 #             first-pass  (advisory)               ci/krm/review/first-pass.md
@@ -232,7 +233,17 @@ jobs:
         run: |
           set -uo pipefail
           k=../.hfl-ci/ci/krm/review
-          timeout 25m claude -p --bare --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \
+          # Subscription token first (factory review/README.md, "Billing:
+          # subscription only"). --bare reads only ANTHROPIC_API_KEY, so with
+          # the token it runs without --bare, CLAUDE.md and auto-memory off;
+          # setting sources, hooks and MCP stay off either way (probe.sh).
+          bare=(--bare)
+          if [[ -n "${CLAUDE_CODE_OAUTH_TOKEN}" ]]; then
+            unset ANTHROPIC_API_KEY
+            export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+            bare=()
+          fi
+          timeout 25m claude -p ${bare[@]+"${bare[@]}"} --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \
             --tools "Read,Grep,Glob" --permission-mode dontAsk --model "${MODEL}" --max-budget-usd "${BUDGET}" \
             --output-format json --json-schema "$(cat "${k}/security.schema.json")" \
             "$(cat "${k}/security.md")" > ../security.json 2> ../security.err || echo "claude exited $?"
@@ -250,7 +261,17 @@ jobs:
         run: |
           set -uo pipefail
           k=../.hfl-ci/ci/krm/review
-          timeout 15m claude -p --bare --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \
+          # Subscription token first (factory review/README.md, "Billing:
+          # subscription only"). --bare reads only ANTHROPIC_API_KEY, so with
+          # the token it runs without --bare, CLAUDE.md and auto-memory off;
+          # setting sources, hooks and MCP stay off either way (probe.sh).
+          bare=(--bare)
+          if [[ -n "${CLAUDE_CODE_OAUTH_TOKEN}" ]]; then
+            unset ANTHROPIC_API_KEY
+            export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+            bare=()
+          fi
+          timeout 15m claude -p ${bare[@]+"${bare[@]}"} --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \
             --tools "Read,Grep,Glob" --permission-mode dontAsk --model "${MODEL}" --max-budget-usd "${BUDGET}" \
             --output-format json --json-schema "$(cat "${k}/first-pass.schema.json")" \
             "$(cat "${k}/first-pass.md")" > ../first-pass.json 2> /dev/null || echo "claude exited $?"

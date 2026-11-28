@@ -268,9 +268,13 @@ workflow the secrets, so it has to be treated as the dangerous part:
 - The head is checked out into `pr/` without credentials. `.git`,
   `.claude/` and `.mcp.json` are deleted. Nothing in it is built, run or
   sourced.
-- Claude Code runs with `--bare --setting-sources "" --strict-mcp-config
+- Claude Code runs with `--setting-sources "" --strict-mcp-config
   --tools Read,Grep,Glob --permission-mode dontAsk` and
-  `ci/krm/review/settings.json`. That means:
+  `ci/krm/review/settings.json`, plus `--bare` when the credential is an API
+  key. `--bare` never reads an OAuth token, so with `CLAUDE_CODE_OAUTH_TOKEN`
+  (preferred when both are set) it runs without `--bare`, with
+  `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
+  `task krm:probe` checks both modes. That means:
   - no hooks;
   - no project settings and no `CLAUDE.md` auto-load;
   - no MCP servers;
@@ -318,7 +322,7 @@ workflow the secrets, so it has to be treated as the dangerous part:
 - Run `task krm:probe` again before moving `claude-code-version`.
 
 **Model credential:** the secret `CLAUDE_CODE_OAUTH_TOKEN` (a subscription
-token from `claude setup-token`) or `ANTHROPIC_API_KEY`. Use a dedicated
+token from `claude setup-token`, used first when set) or `ANTHROPIC_API_KEY`. Use a dedicated
 workspace key with a monthly spend limit. Each pass is also capped by
 `--max-budget-usd` (default $3) and a timeout. A PR changing more than
 `max-changed-lines` (4,000 lines outside generated files) is not reviewed
