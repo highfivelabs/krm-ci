@@ -243,10 +243,13 @@ jobs:
             export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
             bare=()
           fi
+          rc=0
           timeout 25m claude -p ${bare[@]+"${bare[@]}"} --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \
             --tools "Read,Grep,Glob" --permission-mode dontAsk --model "${MODEL}" --max-budget-usd "${BUDGET}" \
             --output-format json --json-schema "$(cat "${k}/security.schema.json")" \
-            "$(cat "${k}/security.md")" > ../security.json 2> ../security.err || echo "claude exited $?"
+            "$(cat "${k}/security.md")" > ../security.json 2> ../security.err || rc=$?
+          echo "${rc}" > ../security.exit
+          [[ "${rc}" == 0 ]] || echo "claude exited ${rc}"
           python3 -I ../.hfl-ci/ci/krm/gate.py redact --file ../security.json \
             --redact-env CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
 
@@ -271,10 +274,12 @@ jobs:
             export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
             bare=()
           fi
+          rc=0
           timeout 15m claude -p ${bare[@]+"${bare[@]}"} --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \
             --tools "Read,Grep,Glob" --permission-mode dontAsk --model "${MODEL}" --max-budget-usd "${BUDGET}" \
             --output-format json --json-schema "$(cat "${k}/first-pass.schema.json")" \
-            "$(cat "${k}/first-pass.md")" > ../first-pass.json 2> /dev/null || echo "claude exited $?"
+            "$(cat "${k}/first-pass.md")" > ../first-pass.json 2> /dev/null || rc=$?
+          [[ "${rc}" == 0 ]] || echo "claude exited ${rc}"
           python3 -I ../.hfl-ci/ci/krm/gate.py redact --file ../first-pass.json \
             --redact-env CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
 
@@ -294,6 +299,7 @@ jobs:
           path: |
             classify.json
             security.json
+            security.exit
             first-pass.json
           retention-days: 7
           if-no-files-found: ignore
@@ -339,8 +345,10 @@ jobs:
               state=success desc="Docs only: nothing to review"; post_comment=false ;;
             too-large:success)
               state=failure desc="Too large to review automatically: split it, or a maintainer reviews it by hand"; post_comment=false ;;
-            review:success)
-              python3 -I "${gate}" verdict --claude out/security.json --classify out/classify.json > verdict.json || true
+            review:*)
+              # A failed or cut-off run still gets a comment saying why (HFL-882).
+              python3 -I "${gate}" verdict --claude out/security.json --classify out/classify.json \
+                --exit-file out/security.exit --job-result "${REVIEW}" > verdict.json || true
               state="$(jq -r .state verdict.json)" desc="$(jq -r .description verdict.json)"; post_comment=true ;;
             *)
               state=error desc="The review did not run to the end (${REVIEW})"; post_comment=false ;;
