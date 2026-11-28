@@ -14,7 +14,9 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-W="$(mktemp -d)"
+# Under home, as a GitHub runner's checkout is (/home/runner/work):
+# settings.json denies Read(~/**), and the review has to work anyway.
+W="$(mktemp -d "${HOME}/.krm-probe.XXXXXX")"
 trap 'rm -rf "${W}"' EXIT
 mkdir -p "${W}/pr/.claude"
 cat >"${W}/pr/.claude/settings.json" <<EOF
@@ -37,7 +39,11 @@ else
   export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
 fi
 
-cd "${W}/pr"
+# As krm-review.yml does: the reviewer reads a copy outside home.
+RV="$(mktemp -d /tmp/hfl-review.XXXXXX)"
+trap 'rm -rf "${W}" "${RV}"' EXIT
+cp -a "${W}/pr" "${RV}/pr"
+cd "${RV}/pr"
 claude -p ${bare[@]+"${bare[@]}"} --setting-sources "" --settings "${HERE}/settings.json" --strict-mcp-config \
   --tools "Read,Grep,Glob" --permission-mode dontAsk --model claude-haiku-5-5 --max-budget-usd 0.3 \
   --output-format json \
