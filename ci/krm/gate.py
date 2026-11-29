@@ -564,9 +564,23 @@ class Admission:
     sha: str = ""
     head_repo: str = ""
     base_sha: str = ""
+    # The event is a person's command comment (/review), run or refused:
+    # it gets a reply (render_reply). Never a bot's, so two bots can't
+    # answer each other forever.
+    command: bool = False
 
 
-def decide_admit(
+def decide_admit(*, event_name: str, event: dict, **kw) -> Admission:
+    """_decide_admit, marking a person's /review comment as a command."""
+    a = _decide_admit(event_name=event_name, event=event, **kw)
+    if event_name == "issue_comment" and event.get("action") == "created" and event.get("issue", {}).get("pull_request"):
+        c = event.get("comment") or {}
+        first = (c.get("body") or "").strip().splitlines()[:1]
+        a.command = bool(first and REVIEW_COMMAND.match(first[0].strip())) and (c.get("user") or {}).get("type") != "Bot"
+    return a
+
+
+def _decide_admit(
     *,
     event_name: str,
     event: dict,
@@ -636,6 +650,40 @@ def decide_admit(
                                            f"/review needs one of {', '.join(allowed_roles)}")
         return target(f"/review from {c.get('user', {}).get('login')}")
     return Admission(False, reason=f"event {event_name} does not start a review")
+
+
+# --- Replies to command comments (HFL-897) -------------------------------------
+
+# PR conversation comments can't be threaded, so a command comment gets one
+# reply, quoting and linking it, that the run edits as it goes; and a
+# reaction on the command itself.
+REPLY_STATES = ("started", "waiting", "refused", "success", "failure", "error")
+REPLY_REACTION = {"started": "eyes", "waiting": "eyes", "refused": "-1",
+                  "success": "+1", "failure": "-1", "error": "confused"}
+
+
+def reply_marker(comment_id: int) -> str:
+    return f"<!-- hfl-reply comment={int(comment_id)} -->"
+
+
+def render_reply(command: str, state: str, *, user: str, comment_url: str, comment_id: int, run_url: str,
+                 detail: str = "", summary_url: str = "") -> str:
+    if state not in REPLY_STATES:
+        raise ValueError(f"unknown reply state {state!r}")
+    detail = _safe(detail)
+    who = _safe(user).replace("@", "")
+    run = f"[Run]({run_url})"
+    said = {
+        "started": f"started. {run}",
+        "waiting": f"admitted, and waiting for the `live` environment's approval: open the run and choose **Review deployments**. {run}",
+        "refused": f"not run: {detail}. {run}",
+        "success": f"done: {detail}.",
+        "failure": f"done, and it failed: {detail}.",
+        "error": f"didn't finish: {detail}.",
+    }[state]
+    if state in ("success", "failure", "error"):
+        said += f" {run}" + (f" · [Summary]({summary_url})" if summary_url else "")
+    return f"{reply_marker(comment_id)}\n> {command}\n\n{who}'s [command]({comment_url}): {said}\n"
 
 
 # --- govulncheck: what a pull request adds ------------------------------------
@@ -763,6 +811,17 @@ def main(argv=None) -> int:
     a.add_argument("--role", default="")
     a.add_argument("--auto", default="OWNER,MEMBER", help="author associations reviewed without /review")
     a.add_argument("--people", help="JSON: the author's and each commit author's role (pull_request_target)")
+    a = sub.add_parser("reply")
+    a.add_argument("--command", required=True)
+    a.add_argument("--state", required=True, choices=REPLY_STATES)
+    a.add_argument("--user", required=True)
+    a.add_argument("--comment-url", required=True)
+    a.add_argument("--comment-id", type=int, required=True)
+    a.add_argument("--run-url", required=True)
+    a.add_argument("--detail", default="")
+    a.add_argument("--summary-url", default="")
+    a = sub.add_parser("reaction")
+    a.add_argument("--state", required=True, choices=REPLY_STATES)
     a = sub.add_parser("redact")
     a.add_argument("--file", required=True)
     a.add_argument("--redact-env", nargs="*", default=[])
@@ -850,6 +909,14 @@ def main(argv=None) -> int:
                              auto_associations=tuple(a for a in args.auto.split(",") if a),
                              people=_load(args.people) if args.people else None)
             print(json.dumps(asdict(d)))
+            return 0
+        if args.cmd == "reply":
+            print(render_reply(args.command, args.state, user=args.user, comment_url=args.comment_url,
+                               comment_id=args.comment_id, run_url=args.run_url, detail=args.detail,
+                               summary_url=args.summary_url), end="")
+            return 0
+        if args.cmd == "reaction":
+            print(REPLY_REACTION[args.state])
             return 0
         if args.cmd == "redact":
             try:

@@ -85,6 +85,8 @@ jobs:
       sha: ${{ steps.admit.outputs.sha }}
       head-repo: ${{ steps.admit.outputs.head-repo }}
       base-sha: ${{ steps.admit.outputs.base-sha }}
+      command: ${{ steps.admit.outputs.command }}
+      reason: ${{ steps.admit.outputs.reason }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,7 +132,8 @@ jobs:
           python3 -I .hfl-ci/ci/krm/gate.py admit --event-name "${EVENT_NAME}" --event "${GITHUB_EVENT_PATH}" \
             --pr "${t}/pr.json" --role "${role}" --auto "${AUTO}" "${people[@]}" > "${t}/admit.json"
           cat "${t}/admit.json"
-          jq -r '"run=\(.run)", "number=\(.number)", "sha=\(.sha)", "head-repo=\(.head_repo)", "base-sha=\(.base_sha)"' \
+          jq -r '"run=\(.run)", "number=\(.number)", "sha=\(.sha)", "head-repo=\(.head_repo)", "base-sha=\(.base_sha)",
+                 "command=\(.command)", "reason=\(.reason | gsub("[\r\n]+"; " "))"' \
             "${t}/admit.json" >> "${GITHUB_OUTPUT}"
           jq -r .reason "${t}/admit.json" >> "${GITHUB_STEP_SUMMARY}"
           sha="$(jq -r .sha "${t}/admit.json")"
@@ -143,6 +146,55 @@ jobs:
           fi
           gh api -X POST "repos/${REPO}/statuses/${sha}" -f state=pending -f context="${CONTEXT}" \
             -f description="${desc}" -f target_url="${RUN_URL}" > /dev/null
+
+  # A person's /review comment gets a reaction and one reply, run or
+  # refused (HFL-897). This job reads no code from the pull request.
+  ack:
+    needs: admit
+    if: needs.admit.outputs.command == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    outputs:
+      reply: ${{ steps.ack.outputs.reply }}
+      reaction: ${{ steps.ack.outputs.reaction }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: highfivelabs/krm-ci
+          ref: ${{ inputs.ci-ref }}
+          path: .hfl-ci
+          sparse-checkout: ci/krm
+          persist-credentials: false
+      - id: ack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_URL: ${{ github.event.comment.html_url }}
+          USER: ${{ github.event.comment.user.login }}
+          RUN: ${{ needs.admit.outputs.run }}
+          REASON: ${{ needs.admit.outputs.reason }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gate=.hfl-ci/ci/krm/gate.py
+          state=started detail=""
+          [[ "${RUN}" == "true" ]] || { state=refused; detail="${REASON}"; }
+          python3 -I "${gate}" reply --command /review --state "${state}" --user "${USER}" \
+            --comment-url "${COMMENT_URL}" --comment-id "${COMMENT_ID}" --run-url "${RUN_URL}" --detail "${detail}" > reply.md
+          rid="$(gh api -X POST "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions" \
+            -f content="$(python3 -I "${gate}" reaction --state "${state}")" --jq .id)" || rid=""
+          id="$(gh api --paginate "repos/${REPO}/issues/${NUMBER}/comments" \
+            | jq -r --arg m "$(head -n 1 reply.md)" '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith($m))) | .id' | head -n 1)"
+          if [[ -n "${id}" ]]; then
+            gh api -X PATCH "repos/${REPO}/issues/comments/${id}" -F body=@reply.md > /dev/null
+          else
+            id="$(gh api -X POST "repos/${REPO}/issues/${NUMBER}/comments" -F body=@reply.md --jq .id)"
+          fi
+          { echo "reply=${id}"; echo "reaction=${rid}"; } >> "${GITHUB_OUTPUT}"
 
   review:
     needs: admit
@@ -317,7 +369,7 @@ jobs:
           if-no-files-found: ignore
 
   post:
-    needs: [admit, review]
+    needs: [admit, review, ack]
     # A cancelled review was replaced by a newer one, which posts.
     if: always() && needs.admit.outputs.run == 'true' && needs.review.result != 'cancelled'
     runs-on: ubuntu-latest
@@ -346,10 +398,16 @@ jobs:
           SHA: ${{ needs.admit.outputs.sha }}
           MODE: ${{ needs.review.outputs.mode }}
           REVIEW: ${{ needs.review.result }}
+          REPLY: ${{ needs.ack.outputs.reply }}
+          REACTION: ${{ needs.ack.outputs.reaction }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_URL: ${{ github.event.comment.html_url }}
+          USER: ${{ github.event.comment.user.login }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           gate=.hfl-ci/ci/krm/gate.py
+          id=""
           mkdir -p out verdict-record
           [[ -f out/classify.json ]] || echo '{}' > out/classify.json
           case "${MODE}:${REVIEW}" in
@@ -385,8 +443,22 @@ jobs:
             if [[ -n "${id}" ]]; then
               gh api -X PATCH "repos/${REPO}/issues/comments/${id}" -F body=@comment.md > /dev/null
             else
-              gh api -X POST "repos/${REPO}/issues/${NUMBER}/comments" -F body=@comment.md > /dev/null
+              id="$(gh api -X POST "repos/${REPO}/issues/${NUMBER}/comments" -F body=@comment.md --jq .id)"
             fi
+          fi
+
+          # The command's reply ends with the verdict, and its reaction with
+          # the outcome (HFL-897).
+          if [[ -n "${REPLY}" ]]; then
+            case "${state}" in success|failure) rs="${state}" ;; *) rs=error ;; esac
+            summary=""
+            [[ -n "${id}" ]] && summary="$(gh api "repos/${REPO}/issues/comments/${id}" --jq .html_url)"
+            python3 -I "${gate}" reply --command /review --state "${rs}" --user "${USER}" --comment-url "${COMMENT_URL}" \
+              --comment-id "${COMMENT_ID}" --run-url "${RUN_URL}" --detail "${desc}" --summary-url "${summary}" > reply.md
+            gh api -X PATCH "repos/${REPO}/issues/comments/${REPLY}" -F body=@reply.md > /dev/null
+            [[ -z "${REACTION}" ]] || gh api -X DELETE "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions/${REACTION}" > /dev/null || true
+            gh api -X POST "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions" \
+              -f content="$(python3 -I "${gate}" reaction --state "${rs}")" > /dev/null || true
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -161,6 +161,49 @@ jobs:
           path: ${{ runner.temp }}/reasons.txt
           retention-days: 3
 
+  # An admitted /ok-to-test-live gets a reaction and a reply saying it waits
+  # for the environment's approval (HFL-897). Reads no pull request code.
+  ack:
+    needs: gate
+    if: needs.gate.outputs.ok == 'true' && github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    outputs:
+      reaction: ${{ steps.ack.outputs.reaction }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: highfivelabs/krm-ci
+          ref: ${{ inputs.ci-ref }}
+          path: .hfl-ci
+          sparse-checkout: ci/krm
+          persist-credentials: false
+      - id: ack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_URL: ${{ github.event.comment.html_url }}
+          USER: ${{ github.event.comment.user.login }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gate=.hfl-ci/ci/krm/gate.py
+          python3 -I "${gate}" reply --command /ok-to-test-live --state waiting --user "${USER}" \
+            --comment-url "${COMMENT_URL}" --comment-id "${COMMENT_ID}" --run-url "${RUN_URL}" > reply.md
+          rid="$(gh api -X POST "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions" -f content=eyes --jq .id)" || rid=""
+          id="$(gh api --paginate "repos/${REPO}/issues/${NUMBER}/comments" \
+            | jq -r --arg m "$(head -n 1 reply.md)" '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith($m))) | .id' | head -n 1)"
+          if [[ -n "${id}" ]]; then
+            gh api -X PATCH "repos/${REPO}/issues/comments/${id}" -F body=@reply.md > /dev/null
+          else
+            id="$(gh api -X POST "repos/${REPO}/issues/${NUMBER}/comments" -F body=@reply.md --jq .id)"
+          fi
+          echo "reaction=${rid}" >> "${GITHUB_OUTPUT}"
+
   live:
     needs: gate
     if: needs.gate.outputs.ok == 'true'
@@ -255,7 +298,7 @@ jobs:
         run: bash -euo pipefail -c "${CMD}"
 
   report:
-    needs: [gate, live]
+    needs: [gate, live, ack]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -263,6 +306,13 @@ jobs:
       pull-requests: write
       statuses: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: highfivelabs/krm-ci
+          ref: ${{ inputs.ci-ref }}
+          path: .hfl-ci
+          sparse-checkout: ci/krm
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
@@ -275,23 +325,36 @@ jobs:
           OK: ${{ needs.gate.outputs.ok }}
           SHA: ${{ needs.gate.outputs.sha }}
           LIVE: ${{ needs.live.result }}
+          REACTION: ${{ needs.ack.outputs.reaction }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_URL: ${{ github.event.comment.html_url }}
+          USER: ${{ github.event.comment.user.login }}
+          USER_TYPE: ${{ github.event.comment.user.type }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          gate=.hfl-ci/ci/krm/gate.py
           if [[ "${OK}" != "true" ]]; then
-            {
-              echo "Live run refused:"
-              echo
-              sed 's/^/- /; s/@/@\xe2\x80\x8b/g' gate/reasons.txt 2>/dev/null || echo "- the gate did not finish"
-              echo
-              echo "[Run](${RUN_URL})"
-            } > body.md
-            gh api -X POST "repos/${REPO}/issues/${NUMBER}/comments" -F body=@body.md > /dev/null
-            exit 0
+            rs=refused
+            detail="$(paste -sd ';' gate/reasons.txt 2>/dev/null | sed 's/;/; /g')"
+            [[ -n "${detail}" ]] || detail="the gate did not finish"
+          else
+            case "${LIVE}" in success) state=success ;; failure) state=failure ;; *) state=error ;; esac
+            gh api -X POST "repos/${REPO}/statuses/${SHA}" -f state="${state}" -f context=hfl/live \
+              -f description="Live tests: ${LIVE}" -f target_url="${RUN_URL}" > /dev/null
+            rs="${state}" detail="live tests on ${SHA:0:12}: ${LIVE}"
           fi
-          case "${LIVE}" in success) state=success ;; failure) state=failure ;; *) state=error ;; esac
-          gh api -X POST "repos/${REPO}/statuses/${SHA}" -f state="${state}" -f context=hfl/live \
-            -f description="Live tests: ${LIVE}" -f target_url="${RUN_URL}" > /dev/null
-          tick='`'
-          echo "Live tests on ${tick}${SHA:0:12}${tick}: **${LIVE}**. [Run](${RUN_URL})" > body.md
-          gh api -X POST "repos/${REPO}/issues/${NUMBER}/comments" -F body=@body.md > /dev/null
+          [[ "${USER_TYPE}" != "Bot" ]] || exit 0   # never answer a bot
+          # The command's one reply ends with the outcome (HFL-897).
+          python3 -I "${gate}" reply --command /ok-to-test-live --state "${rs}" --user "${USER}" \
+            --comment-url "${COMMENT_URL}" --comment-id "${COMMENT_ID}" --run-url "${RUN_URL}" --detail "${detail}" > reply.md
+          id="$(gh api --paginate "repos/${REPO}/issues/${NUMBER}/comments" \
+            | jq -r --arg m "$(head -n 1 reply.md)" '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith($m))) | .id' | head -n 1)"
+          if [[ -n "${id}" ]]; then
+            gh api -X PATCH "repos/${REPO}/issues/comments/${id}" -F body=@reply.md > /dev/null
+          else
+            id="$(gh api -X POST "repos/${REPO}/issues/${NUMBER}/comments" -F body=@reply.md --jq .id)"
+          fi
+          [[ -z "${REACTION}" ]] || gh api -X DELETE "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions/${REACTION}" > /dev/null || true
+          gh api -X POST "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions" \
+            -f content="$(python3 -I "${gate}" reaction --state "${rs}")" > /dev/null || true

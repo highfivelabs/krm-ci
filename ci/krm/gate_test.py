@@ -705,3 +705,54 @@ class ProseTest(unittest.TestCase):
             r = subprocess.run([sys.executable, "-I", script, "prose", "--files", p], capture_output=True, text=True)
             self.assertEqual(r.returncode, 1)
             self.assertIn("unreadable", r.stdout)
+
+
+class Reply(unittest.TestCase):
+    """A command comment gets one reply that follows its run (HFL-897)."""
+    kw = dict(user="maint", comment_url="https://github.com/o/r/pull/1#issuecomment-9",
+              comment_id=9, run_url="https://github.com/o/r/actions/runs/5")
+
+    def test_started_quotes_and_links_the_command(self):
+        b = gate.render_reply("/review", "started", **self.kw)
+        self.assertIn("> /review", b)
+        self.assertIn(self.kw["comment_url"], b)
+        self.assertIn(self.kw["run_url"], b)
+        self.assertIn("started", b)
+
+    def test_one_marker_per_command_comment(self):
+        for state in gate.REPLY_STATES:
+            self.assertIn(gate.reply_marker(9), gate.render_reply("/review", state, **self.kw, detail="x"))
+        self.assertNotEqual(gate.reply_marker(9), gate.reply_marker(10))
+
+    def test_waiting_names_the_approval(self):
+        b = gate.render_reply("/ok-to-test-live", "waiting", **self.kw)
+        self.assertIn("approval", b)
+        self.assertIn("Review deployments", b)
+
+    def test_refused_and_done_say_why(self):
+        b = gate.render_reply("/review", "refused", **self.kw, detail="someone has role read; /review needs one of admin")
+        self.assertIn("not run", b)
+        self.assertIn("role read", b)
+        b = gate.render_reply("/review", "success", **self.kw, detail="No blocking findings",
+                              summary_url="https://github.com/o/r/pull/1#issuecomment-3")
+        self.assertIn("No blocking findings", b)
+        self.assertIn("#issuecomment-3", b)
+
+    def test_mentions_do_not_ping(self):
+        b = gate.render_reply("/review", "refused", **self.kw, detail="@someone has role read")
+        self.assertNotIn("@someone", b)
+
+    def test_reaction_per_state(self):
+        self.assertEqual({s: gate.REPLY_REACTION[s] for s in gate.REPLY_STATES},
+                         {"started": "eyes", "waiting": "eyes", "refused": "-1",
+                          "success": "+1", "failure": "-1", "error": "confused"})
+
+    def test_admit_marks_a_command_even_when_it_refuses_it(self):
+        ev = event("/review")
+        self.assertTrue(gate.decide_admit(event_name="issue_comment", event=ev, pr=pr(), commenter_role="write").command)
+        refused = gate.decide_admit(event_name="issue_comment", event=ev, pr=pr(), commenter_role="read")
+        self.assertFalse(refused.run)
+        self.assertTrue(refused.command)
+        self.assertFalse(gate.decide_admit(event_name="issue_comment", event=event("looks good"), pr=pr()).command)
+        bot = gate.decide_admit(event_name="issue_comment", event=event("/review", typ="Bot"), pr=pr(), commenter_role="write")
+        self.assertFalse(bot.command)  # never answer a bot: two bots could answer each other forever
