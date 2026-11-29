@@ -251,6 +251,7 @@ in place on every run.
   | Cause | `/review` again? |
   | --- | --- |
   | not signed in | no: fix the token, or the callers' krm-ci pin |
+  | denied reading the pull request (the reviewer was refused its own `.hfl-review/` files: the sandbox is broken, not the PR) | no: fix the callers' krm-ci pin, or the sandbox (`task krm:probe`) |
   | usage limit reached | yes, after the reset |
   | API unavailable | yes, in a few minutes |
   | spending cap | no: split the PR, or raise the cap |
