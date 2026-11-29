@@ -141,8 +141,9 @@ live_cloud = "gcp"
 # cmd/fakecloud, a test harness around Config Connector's own manager and
 # mockgcp, alone loads its Terraform provider: 3,155 packages, which CodeQL
 # can't hold in a runner's memory. The rest of the module loads at most
-# 1,900 (HFL-913).
-codeql_build = 'go build $(go list ./... | grep -v /cmd/fakecloud$)'
+# 1,900 (HFL-913). Only packages with non-test files: go build refuses a
+# test-only package named on its command line.
+codeql_build = """go build $(go list -f '{{if .GoFiles}}{{.ImportPath}}{{end}}' ./... | grep -v /cmd/fakecloud$)"""
 security_cron = "40 7 * * 1"
 
 [[repo]]
