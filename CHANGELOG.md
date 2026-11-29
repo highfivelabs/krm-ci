@@ -1,0 +1,152 @@
+# Changelog
+
+Every change to krm-ci is listed here, in the
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) layout, and the
+versions follow [Semantic Versioning](https://semver.org/).
+
+A pull request adds its change under `## [Unreleased]`. To release, a pull
+request turns that section into `## [X.Y.Z] - YYYY-MM-DD` and opens a new,
+empty `## [Unreleased]` above it. When it merges, the release job tags
+`vX.Y.Z` on the merge commit, with the section as the tag's message,
+publishes a GitHub release, and opens the pin-move pull request in every
+repository (docs/krm-ci.md, "How a change ships").
+
+## [Unreleased]
+
+### Added
+
+- `CHANGELOG.md`; a merge that adds a version section is tagged and released
+  at merge, and the pin moves follow (HFL-881).
+
+## [1.2.9] - 2026-11-28
+
+### Fixed
+
+- A reviewer denied its own input is an error, not a finding (HFL-878, #30).
+
+## [1.2.8] - 2026-11-28
+
+### Fixed
+
+- The reviewer reads a copy of the checkout outside home: on a runner the
+  checkout is under `/home/runner`, which the review's settings deny, so the
+  review failed closed (HFL-878, #29).
+- The review comment says why a run didn't complete, and what to do next
+  (HFL-882, #28).
+
+## [1.2.7] - 2026-11-28
+
+### Added
+
+- Members' pull requests are reviewed without `/review`, when the author and
+  every commit's author have a write role or above (HFL-837, #24).
+- Prose-only pull requests skip lint, test and e2e (HFL-805, #20).
+- Operator repositories run test and e2e on GitHub (`trust_offload = false`)
+  (HFL-818, #23).
+
+### Changed
+
+- govulncheck v1.10.0; gitleaks allows known placeholder shapes (HFL-815, #22).
+- The vendor profile pins krm-rest-runtime `22f47e6` (HFL-811, #26).
+
+### Fixed
+
+- The review uses the subscription token: `--bare` reads only API keys
+  (HFL-878, #27).
+
+## [1.2.6] - 2026-11-26
+
+### Changed
+
+- The lint job frees disk in the background, as test and e2e do (HFL-731, #17).
+
+## [1.2.5] - 2026-11-26
+
+### Changed
+
+- The lint job frees disk, and golangci-lint runs with a soft memory limit
+  (HFL-714, #16).
+- test and e2e free disk in the background (HFL-731, #14).
+- krm-security: a finding fails the run, and opens no GitHub issue
+  (HFL-732, #15).
+- The test job's name is plain (HFL-728, #12).
+
+### Removed
+
+- `dependabot.yml`: Renovate keeps dependencies current (HFL-730, #13).
+
+## [1.2.4] - 2026-11-25
+
+### Added
+
+- Pull requests can trust the offload gate's status; the test job is sharded
+  (HFL-728, #10).
+
+### Fixed
+
+- A push to main is judged on what it pushed, from its `before` (HFL-714, #11).
+
+## [1.2.3] - 2026-11-25
+
+### Added
+
+- `govulncheck-packages`: govulncheck looks at the binaries we ship
+  (HFL-714, #9).
+
+### Fixed
+
+- govulncheck is rebuilt when the Go version changes (HFL-721, #8).
+
+## [1.2.2] - 2026-11-25
+
+### Added
+
+- `lint-setup-command`: the lint job and the weekly scan fetch what the
+  packages build against (HFL-714, #7).
+
+## [1.2.1] - 2026-11-25
+
+### Fixed
+
+- A push is judged on the commits it pushed (#5).
+
+## [1.2.0] - 2026-11-25
+
+### Added
+
+- Licence checks: `taskfiles/licenses.yml` and the `krm-ci.yml` test job
+  (HFL-714, #4).
+
+### Changed
+
+- The vendor profile pins the rebuilt runtime (HFL-714).
+
+## [1.1.0] - 2026-11-25
+
+### Added
+
+- `taskfiles/`, moved here from factory, so a fork's pull request fetches the
+  shared Taskfile include with no credentials.
+- Vendor, runtime and operator profiles for the rollout (HFL-695, #3).
+
+## [1.0.0] - 2026-11-25
+
+### Added
+
+- The KRM CI baseline's first release: `krm-ci.yml`, `krm-review.yml`,
+  `krm-live.yml`, `krm-security.yml`, the gate, and the caller templates
+  with `sync.py` (HFL-695, #1).
+
+[Unreleased]: https://github.com/highfivelabs/krm-ci/compare/v1.2.9...HEAD
+[1.2.9]: https://github.com/highfivelabs/krm-ci/compare/v1.2.8...v1.2.9
+[1.2.8]: https://github.com/highfivelabs/krm-ci/compare/v1.2.7...v1.2.8
+[1.2.7]: https://github.com/highfivelabs/krm-ci/compare/v1.2.6...v1.2.7
+[1.2.6]: https://github.com/highfivelabs/krm-ci/compare/v1.2.5...v1.2.6
+[1.2.5]: https://github.com/highfivelabs/krm-ci/compare/v1.2.4...v1.2.5
+[1.2.4]: https://github.com/highfivelabs/krm-ci/compare/v1.2.3...v1.2.4
+[1.2.3]: https://github.com/highfivelabs/krm-ci/compare/v1.2.2...v1.2.3
+[1.2.2]: https://github.com/highfivelabs/krm-ci/compare/v1.2.1...v1.2.2
+[1.2.1]: https://github.com/highfivelabs/krm-ci/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/highfivelabs/krm-ci/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/highfivelabs/krm-ci/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/highfivelabs/krm-ci/releases/tag/v1.0.0

@@ -35,7 +35,10 @@ task check       # tests, a render of every repository, shellcheck, actionlint, 
 task krm:probe   # the review sandbox against a hostile checkout (calls a model)
 ```
 
-Releases are tags, `vX.Y.Z`; callers pin the tag's full SHA. Security
-reports: SECURITY.md.
+Releases are tags, `vX.Y.Z`; callers pin the tag's full SHA. Each change
+adds a line under `## [Unreleased]` in `CHANGELOG.md`; a merge that turns it
+into `## [X.Y.Z] - YYYY-MM-DD` is tagged and released, and every repository
+gets its pin-move pull request, with no one involved (docs/krm-ci.md, "How a
+change ships"). Security reports: SECURITY.md.
 
 Apache License 2.0.
