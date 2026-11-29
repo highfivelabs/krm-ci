@@ -159,6 +159,8 @@ the same on a laptop, on an offload VM and in CI:
 | --- | --- | --- |
 | `setup` | `task tools` | none |
 | `lint_setup` (lint job and weekly scan, before golangci-lint, govulncheck and CodeQL load the packages) | `task upstream` (go.mod replaces into `third_party/`) | none |
+| `codeql_build` (weekly scan, CodeQL's build; section 7) | `go build ./...` | none (autobuild) |
+| `codeql_outside` (weekly scan, moved out before that build; section 7) | `third_party` (aso-extensions adds `apis/arm/*/v*`) | none |
 | `check` (hermetic) | `task check` | generate, build, vet (including `-tags live`), `go test` |
 | `e2e` | `task operator-e2e` | none |
 | `live_command` | none until the migration | `go test -tags live -run TestEveryKindLive` |
@@ -497,6 +499,48 @@ the same environment.
 - **CodeQL** (Go) and **OpenSSF Scorecard**, on public repositories, where
   both are free.
 - Schedules are spread across the week (`security_cron` in `repos.toml`).
+
+### What CodeQL analyzes (HFL-913)
+
+CodeQL's Go extractor type-checks every package the build loads, from
+source, and extracts the source of each one that sits under the module root
+of a package it was asked to build; the rest (the module cache) it reads for
+types only. `paths-ignore` does drop Go files from the database: a probe on
+ack-extensions scanned 44 of 112 Go files with `services/**` and
+`cloudcontrol/**` ignored, and 819 of 976 without. It doesn't keep the
+runner alive, though: aso-extensions with `paths-ignore` for
+`third_party/**` and `apis/arm/*/v*/**`, and the same build, lost its
+runner 4 minutes into the build, and with those directories moved outside
+it passes (build 10 minutes, analysis 7). So a database is kept small by
+what the build asks for and where the code sits:
+
+- `codeql_build` is the build command, run with CodeQL watching
+  (`build-mode: manual`). Empty is autobuild, which the vendor repositories
+  and krm-rest-runtime keep. The operator profile builds the repository's
+  own module, `go build ./...`. Autobuild ran `go mod tidy` in the upstream
+  checkout and extracted thousands of upstream packages.
+- `codeql_outside` lists directories (globs) that
+  `ci/krm/codeql-outside.sh` moves out of the checkout first. CodeQL then
+  reads them for types and signatures, as it does any dependency, and
+  doesn't extract or analyze their function bodies. go.mod's replaces into
+  them are repointed; a directory of the main module becomes a module of
+  its own beside it.
+
+Per repository:
+
+| Repository | CodeQL analyzes | Not analyzed (types only) |
+| --- | --- | --- |
+| aso-extensions | `cmd`, `pkg`, `apis` outside `apis/arm/*/v*` (the hand-written customizations and kinds), `hack`, `test`, `generator` | the generated ARM API types, `apis/arm/<group>/<version>` (192 of the repository's 196 MB of Go); the upstream checkout, `third_party/` |
+| config-connector-extensions | the module, except `cmd/fakecloud` | `third_party/` (Config Connector, its mockgcp and its Terraform provider); `cmd/fakecloud`, a test harness that runs Config Connector's own manager against mockgcp and alone loads its Terraform provider (3,155 packages). No release ships it: the release builds the operator and manager images only, without `-tags fakecloud` |
+| ack-extensions | the module | `third_party/` (ACK's code generator and controllers) |
+
+The generated API types are struct definitions, deepcopy, conversions and
+ARM serialization, written by the generator rather than by hand. A finding
+in them is a finding in the generator, which is analyzed in
+`generator/`. Both CodeQL steps also cap CodeQL at 12 GB of the runner's
+16 (`ram`), so the runner's agent keeps memory to report with; a CodeQL
+that took it all lost the runner ("lost communication", "received a
+shutdown signal").
 
 ## 8. Repository settings (tf-infra's GitHub provider, at launch)
 
