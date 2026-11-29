@@ -507,9 +507,12 @@ source, and extracts the source of each one that sits under the module root
 of a package it was asked to build; the rest (the module cache) it reads for
 types only. `paths-ignore` does drop Go files from the database: a probe on
 ack-extensions scanned 44 of 112 Go files with `services/**` and
-`cloudcontrol/**` ignored, and 819 of 976 without. It can't shrink the
-type-check, though, which is what ran the runners out of memory. So a
-database is kept small by what the build asks for and where the code sits:
+`cloudcontrol/**` ignored, and 819 of 976 without. It doesn't keep the
+runner alive, though: aso-extensions with `paths-ignore` for
+`third_party/**` and `apis/arm/*/v*/**`, and the same build, lost its
+runner 4 minutes into the build, and with those directories moved outside
+it passes (build 10 minutes, analysis 7). So a database is kept small by
+what the build asks for and where the code sits:
 
 - `codeql_build` is the build command, run with CodeQL watching
   (`build-mode: manual`). Empty is autobuild, which the vendor repositories
@@ -528,7 +531,7 @@ Per repository:
 | Repository | CodeQL analyzes | Not analyzed (types only) |
 | --- | --- | --- |
 | aso-extensions | `cmd`, `pkg`, `apis` outside `apis/arm/*/v*` (the hand-written customizations and kinds), `hack`, `test`, `generator` | the generated ARM API types, `apis/arm/<group>/<version>` (192 of the repository's 196 MB of Go); the upstream checkout, `third_party/` |
-| config-connector-extensions | the module, except `cmd/fakecloud` | `third_party/` (Config Connector, its mockgcp and its Terraform provider); `cmd/fakecloud`, a test harness that runs Config Connector's own manager against mockgcp and alone loads its Terraform provider (3,155 packages) |
+| config-connector-extensions | the module, except `cmd/fakecloud` | `third_party/` (Config Connector, its mockgcp and its Terraform provider); `cmd/fakecloud`, a test harness that runs Config Connector's own manager against mockgcp and alone loads its Terraform provider (3,155 packages). No release ships it: the release builds the operator and manager images only, without `-tags fakecloud` |
 | ack-extensions | the module | `third_party/` (ACK's code generator and controllers) |
 
 The generated API types are struct definitions, deepcopy, conversions and
