@@ -138,6 +138,11 @@ name = "config-connector-extensions"
 profile = "operator"
 licenses_packages = "./cmd/manager ./cmd/operator"
 live_cloud = "gcp"
+# cmd/fakecloud, a test harness around Config Connector's own manager and
+# mockgcp, alone loads its Terraform provider: 3,155 packages, which CodeQL
+# can't hold in a runner's memory. The rest of the module loads at most
+# 1,900 (HFL-913).
+codeql_build = 'go build $(go list ./... | grep -v /cmd/fakecloud$)'
 security_cron = "40 7 * * 1"
 
 [[repo]]
