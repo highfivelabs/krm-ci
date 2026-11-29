@@ -372,6 +372,36 @@ class RunFailure(unittest.TestCase):
         self.assertIn("default branch's copy", v.next_step)
         self.assertIn("merges it without this review", v.next_step)
 
+    # The real output of confluent-krm-extensions#20's review on
+    # 2026-11-29 (run 46204778346), trimmed: the run "succeeded" with a fail
+    # verdict, but every read of the review's own input was denied.
+    SANDBOX_DENIED = [
+        {"tool_name": "Read", "tool_input": {"file_path": "/home/runner/work/confluent-krm-extensions/confluent-krm-extensions/pr/.hfl-review/files.json"}},
+        {"tool_name": "Read", "tool_input": {"file_path": "/home/runner/work/confluent-krm-extensions/confluent-krm-extensions/pr/.hfl-review/diff.patch"}},
+        {"tool_name": "Glob", "tool_input": {"pattern": ".hfl-review/**"}},
+        {"tool_name": "Glob", "tool_input": {"pattern": "*"}},
+    ]
+
+    def denied(self, denials):
+        r = review_out(verdict="fail", findings=[{"severity": "high", "path": ".hfl-review/diff.patch", "line": 0,
+                                                  "title": "Review could not be done", "detail": "denied"}])
+        r["permission_denials"] = denials
+        return r
+
+    def test_denied_own_input_is_an_error_not_a_finding(self):
+        v = self.cause(self.denied(self.SANDBOX_DENIED))
+        self.assertEqual(v.cause, "sandbox")
+        self.assertEqual(v.description, "Security review did not complete: the reviewer was denied reading the pull request")
+        self.assertIn("not the pull request", v.next_step)
+
+    def test_sandbox_error_on_a_review_workflow_change(self):
+        c = gate.Classification(sensitive=[gate.REVIEW_WORKFLOW])
+        self.assertIn("default branch's copy", self.cause(self.denied(self.SANDBOX_DENIED), c=c).next_step)
+
+    def test_a_denied_read_outside_the_checkout_is_the_sandbox_working(self):
+        v = gate.decide_verdict(self.denied([{"tool_name": "Read", "tool_input": {"file_path": "../secret"}}]), self.c)
+        self.assertEqual(v.state, "failure")
+
     def test_malformed_says_review_again(self):
         v = gate.decide_verdict({"subtype": "success", "is_error": False, "structured_output": {}}, self.c)
         self.assertEqual((v.state, v.cause), ("error", "malformed"))

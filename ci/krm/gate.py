@@ -222,6 +222,11 @@ RUN_FAILURES = {
             "Comment `/review` again. If it repeats, the Run's log shows the step that failed."),
     "malformed": ("the review's answer did not match its schema",
                   "Comment `/review` again. If it repeats, the reviewer's prompt or schema needs a look."),
+    "sandbox": ("the reviewer was denied reading the pull request",
+                "The review's sandbox is broken, not the pull request: the reviewer couldn't read its own "
+                "`.hfl-review/` files. Check that the default branch's callers pin krm-ci v1.2.8 or later "
+                "(earlier releases let the `~` deny cover a runner's checkout), and run `task krm:probe`. "
+                "`/review` again won't help until one of those changes."),
     "error": ("Claude Code reported an error",
               "Comment `/review` again. If it repeats, start from Claude Code's message above."),
 }
@@ -255,8 +260,25 @@ def classify_run_failure(claude_result, exit_code: int | None = None, job_result
     return "job" if job_failed and not claude_result.get("is_error") else "error"
 
 
-def _run_failure(claude_result, exit_code, job_result, c: Classification, secrets: list[str]) -> Verdict:
-    cause = classify_run_failure(claude_result, exit_code, job_result)
+REVIEW_INPUT = ".hfl-review"
+
+
+def denied_own_input(claude_result) -> bool:
+    """The reviewer was refused its own input (`.hfl-review/`), which a working
+    sandbox always allows: then no verdict it gives is a review. A refused
+    read outside the checkout is the sandbox working, and doesn't count."""
+    if not isinstance(claude_result, dict):
+        return False
+    for d in claude_result.get("permission_denials") or []:
+        ti = d.get("tool_input") if isinstance(d, dict) else None
+        if isinstance(ti, dict) and any(isinstance(v, str) and REVIEW_INPUT in v for v in ti.values()):
+            return True
+    return False
+
+
+def _run_failure(claude_result, exit_code, job_result, c: Classification, secrets: list[str],
+                 cause: str = "") -> Verdict:
+    cause = cause or classify_run_failure(claude_result, exit_code, job_result)
     what, next_step = RUN_FAILURES[cause]
     message = ""
     if isinstance(claude_result, dict) and claude_result.get("result") and (claude_result.get("is_error") or claude_result.get("subtype") != "success"):
@@ -265,7 +287,7 @@ def _run_failure(claude_result, exit_code, job_result, c: Classification, secret
         message = f"review job: {job_result}"
     elif exit_code not in (None, 0):
         message = f"claude exited {exit_code}"
-    if cause == "auth" and REVIEW_WORKFLOW in c.sensitive:
+    if cause in ("auth", "sandbox") and REVIEW_WORKFLOW in c.sensitive:
         next_step = (f"This pull request changes `{REVIEW_WORKFLOW}`, but `/review` runs the default branch's copy, "
                      "so the change can't fix its own review. A maintainer reads the change and merges it without "
                      "this review; `/review` works on other pull requests once it lands.")
@@ -284,6 +306,8 @@ def decide_verdict(claude_result: dict, c: Classification, secrets: list[str] | 
     if (job_result and job_result != "success") or not isinstance(claude_result, dict) \
             or claude_result.get("is_error") or claude_result.get("subtype") != "success":
         return _run_failure(claude_result, exit_code, job_result, c, secrets)
+    if denied_own_input(claude_result):
+        return _run_failure(claude_result, exit_code, job_result, c, secrets, cause="sandbox")
     out = claude_result.get("structured_output")
     problems = _schema_problems(out)
     if problems:
