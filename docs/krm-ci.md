@@ -89,6 +89,8 @@ highfivelabs/krm-ci
   .github/workflows/krm-review.yml    Claude security review (blocking for live) + first pass (advisory)
   .github/workflows/krm-live.yml      live tests behind three locks
   .github/workflows/krm-security.yml  weekly: full gitleaks, govulncheck, zizmor; CodeQL; Scorecard
+  .github/workflows/release.yml       CHANGELOG.md changed on main -> factory's release job
+  CHANGELOG.md                        every change, and each release's section (Keep a Changelog)
   ci/krm/gate.py                      every gate decision, unit-tested (task check)
   ci/krm/tools.sh                     pinned, checksummed lint and security tools
   ci/krm/{golangci.yml,zizmor.yml,gitleaks.toml}   baseline configs (a repository may override)
@@ -107,11 +109,42 @@ each repository
 A caller pins krm-ci by commit SHA, with its tag as the comment
 (`@<sha> # v1.0.0`). The `uses:` pin and the `ci-ref` input must move
 together, so only sync moves them; Renovate's preset leaves
-`highfivelabs/krm-ci` alone. A change to the baseline is a krm-ci pull request, then
-a tag, then `task krm:sync -- --tag vX.Y.Z`. That opens
-one small pin-move pull request per repository, which runs the new baseline
-before it merges. No repository changes without its own CI passing on the
-change.
+`highfivelabs/krm-ci` alone. No repository changes without its own CI
+passing on the change.
+
+### How a change ships
+
+A change to the baseline is a krm-ci pull request that adds its line under
+`## [Unreleased]` in `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)).
+To release, a pull request turns that section into `## [X.Y.Z] - YYYY-MM-DD`
+(patch for a fix, minor for a new input or behavior) with a new, empty
+`## [Unreleased]` above it. It can be the change's own pull request. After
+the merge, nobody does anything by hand (HFL-881):
+
+1. `.github/workflows/release.yml` sees `CHANGELOG.md` change on main and
+   sends `changelog-release` to factory, as the highfivelabs-factory App.
+2. factory's `release.yml` (`factory release`, its `docs/releases.md`) tags
+   `vX.Y.Z` on the merge commit that added the section, as an annotated tag
+   with the section as its message, and publishes a GitHub release with the
+   section as its notes. The App pushes the tag, so workflows that start
+   on it run; a tag pushed with `GITHUB_TOKEN` starts none. A section older
+   than the newest tag is not tagged (a backfill), and neither is one
+   marked `[YANKED]`.
+3. It then starts factory's `krm-pin-move.yml`, which runs
+   `task krm:sync -- --tag vX.Y.Z` over fresh clones of every repository in
+   `ci/krm/repos.toml` and opens one draft pull request in each that changed
+   (branch `hfl/krm-ci-vX.Y.Z`, titled "Move krm-ci to vX.Y.Z", "Part of"
+   each issue the section names). Each runs the new baseline in its own CI.
+   An older pin move still open is closed as superseded. The job marks each
+   draft ready once its checks are green; a red one stays in draft.
+4. A person merges the pin-move pull requests.
+
+factory's schedule runs the release job every six hours as well, so a
+missed event delays a release rather than losing it. To move one
+repository by hand, or after a tag someone pushed themselves:
+`task krm:sync -- --tag vX.Y.Z --only <repo>` here, or factory's
+`krm-pin-move` workflow with that tag (`gh workflow run krm-pin-move.yml -R
+highfivelabs/factory -f tag=vX.Y.Z`).
 
 ### The contract a repository keeps
 
