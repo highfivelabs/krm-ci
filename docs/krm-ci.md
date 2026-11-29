@@ -308,6 +308,12 @@ workflow the secrets, so it has to be treated as the dangerous part:
   - no shell, no writes and no web tools;
   - reads confined to the checkout, with `/proc`, `/sys`, `/etc`, `~`,
     `../` and `.git` denied.
+- A runner's checkout is under its home (`/home/runner/work`), which the
+  `~` deny covers, and a deny beats the `./**` allow. So the reviewer reads
+  a copy of the checkout in `/tmp`, with every deny kept. Without the copy,
+  every read is refused and the review fails closed on an empty review
+  (HFL-878, 2026-11-28). `probe.sh` builds its checkout under `$HOME` and
+  copies it out the same way, so it catches this.
 - The model's outputs are redacted (gate.py's secret patterns plus the
   model credentials' own values) before they leave the job.
 - The job that holds the model credential has no write access to GitHub.

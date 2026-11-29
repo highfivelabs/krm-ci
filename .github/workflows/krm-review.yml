@@ -232,7 +232,13 @@ jobs:
           BUDGET: ${{ inputs.max-budget-usd }}
         run: |
           set -uo pipefail
-          k=../.hfl-ci/ci/krm/review
+          w="${GITHUB_WORKSPACE}"
+          k="${w}/.hfl-ci/ci/krm/review"
+          # The checkout is under the runner's home (/home/runner/work), and
+          # settings.json denies Read(~/**): the reviewer reads a copy outside
+          # home, with every deny kept (HFL-878).
+          rv="$(mktemp -d /tmp/hfl-review.XXXXXX)"
+          cp -a . "${rv}/pr" && cd "${rv}/pr"
           # Subscription token first (factory review/README.md, "Billing:
           # subscription only"). --bare reads only ANTHROPIC_API_KEY, so with
           # the token it runs without --bare, CLAUDE.md and auto-memory off;
@@ -247,10 +253,10 @@ jobs:
           timeout 25m claude -p ${bare[@]+"${bare[@]}"} --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \
             --tools "Read,Grep,Glob" --permission-mode dontAsk --model "${MODEL}" --max-budget-usd "${BUDGET}" \
             --output-format json --json-schema "$(cat "${k}/security.schema.json")" \
-            "$(cat "${k}/security.md")" > ../security.json 2> ../security.err || rc=$?
-          echo "${rc}" > ../security.exit
+            "$(cat "${k}/security.md")" > "${w}/security.json" 2> "${w}/security.err" || rc=$?
+          echo "${rc}" > "${w}/security.exit"
           [[ "${rc}" == 0 ]] || echo "claude exited ${rc}"
-          python3 -I ../.hfl-ci/ci/krm/gate.py redact --file ../security.json \
+          python3 -I "${w}/.hfl-ci/ci/krm/gate.py" redact --file "${w}/security.json" \
             --redact-env CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
 
       - name: First-pass review
@@ -263,7 +269,13 @@ jobs:
           BUDGET: ${{ inputs.max-budget-usd }}
         run: |
           set -uo pipefail
-          k=../.hfl-ci/ci/krm/review
+          w="${GITHUB_WORKSPACE}"
+          k="${w}/.hfl-ci/ci/krm/review"
+          # The checkout is under the runner's home (/home/runner/work), and
+          # settings.json denies Read(~/**): the reviewer reads a copy outside
+          # home, with every deny kept (HFL-878).
+          rv="$(mktemp -d /tmp/hfl-review.XXXXXX)"
+          cp -a . "${rv}/pr" && cd "${rv}/pr"
           # Subscription token first (factory review/README.md, "Billing:
           # subscription only"). --bare reads only ANTHROPIC_API_KEY, so with
           # the token it runs without --bare, CLAUDE.md and auto-memory off;
@@ -278,9 +290,9 @@ jobs:
           timeout 15m claude -p ${bare[@]+"${bare[@]}"} --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \
             --tools "Read,Grep,Glob" --permission-mode dontAsk --model "${MODEL}" --max-budget-usd "${BUDGET}" \
             --output-format json --json-schema "$(cat "${k}/first-pass.schema.json")" \
-            "$(cat "${k}/first-pass.md")" > ../first-pass.json 2> /dev/null || rc=$?
+            "$(cat "${k}/first-pass.md")" > "${w}/first-pass.json" 2> /dev/null || rc=$?
           [[ "${rc}" == 0 ]] || echo "claude exited ${rc}"
-          python3 -I ../.hfl-ci/ci/krm/gate.py redact --file ../first-pass.json \
+          python3 -I "${w}/.hfl-ci/ci/krm/gate.py" redact --file "${w}/first-pass.json" \
             --redact-env CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
 
       - name: Cost
