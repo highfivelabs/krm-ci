@@ -13,10 +13,36 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-29
+
+### Added
+
+- The weekly scan's CodeQL takes a build command (`codeql_build`, build-mode
+  manual) and directories to move out of the checkout first
+  (`codeql_outside`, `ci/krm/codeql-outside.sh`), so it extracts only the
+  repository's own code. The operator profile builds its module with the
+  upstream checkout outside; aso-extensions also moves its generated ARM
+  API types out, and config-connector-extensions leaves out
+  `cmd/fakecloud` (HFL-913).
+
+### Fixed
+
+- CodeQL no longer exhausts the runner in aso-extensions and
+  config-connector-extensions: it extracted generated and upstream code,
+  which CodeQL's Go extractor does whatever `paths-ignore` says. CodeQL is
+  capped at 12 GB, and the CodeQL job can free the runner's disk
+  (`free_disk`) (HFL-913).
+
+## [1.3.0] - 2026-11-28
+
 ### Added
 
 - `CHANGELOG.md`; a merge that adds a version section is tagged and released
-  at merge, and the pin moves follow (HFL-881).
+  at merge, and the pin moves follow (HFL-881, #31, #35).
+- A command comment gets a reaction, and a reply that follows its run
+  (HFL-897, #32).
+- The review verifies krm-ci pins before the model reads them (HFL-894,
+  #33).
 
 ## [1.2.9] - 2026-11-28
 
