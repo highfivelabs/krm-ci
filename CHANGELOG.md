@@ -28,10 +28,10 @@ repository (docs/krm-ci.md, "How a change ships").
 ### Fixed
 
 - CodeQL no longer exhausts the runner in aso-extensions and
-  config-connector-extensions: it extracted generated and upstream code,
-  which CodeQL's Go extractor does whatever `paths-ignore` says. CodeQL is
-  capped at 12 GB, and the CodeQL job can free the runner's disk
-  (`free_disk`) (HFL-913).
+  config-connector-extensions: autobuild extracted the generated and
+  upstream code along with the repository's own. CodeQL is capped at
+  12 GB, and the CodeQL job can free the runner's disk (`free_disk`)
+  (HFL-913).
 
 ## [1.3.0] - 2026-11-28
 

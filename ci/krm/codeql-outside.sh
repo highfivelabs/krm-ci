@@ -8,12 +8,13 @@
 #
 #   ci/krm/codeql-outside.sh OUT GLOB...
 #
-# Run from the module root. CodeQL's Go extractor ignores paths-ignore for
-# .go files: it extracts the source of every package it loads that sits
-# under the module root of a package it was asked for, and only the types
-# of the rest (the module cache, or anything that resolves to a path
-# outside, which starts with ".."). So the way to keep generated API types
-# and an upstream checkout out of the database is to put them outside.
+# Run from the module root. CodeQL's Go extractor extracts the source of
+# every package it loads that sits under the module root of a package it
+# was asked for, and only the types of the rest (the module cache, or
+# anything that resolves to a path outside, which starts with ".."). A
+# directory moved outside is never extracted, only read for types.
+# paths-ignore drops files from the database too, but only after the
+# extractor has handled them (docs/krm-ci.md, section 7).
 #
 # Each GLOB is a directory relative to the module root (bash globbing;
 # "apis/arm/*/v*"). Each match moves to OUT/<the same path>, and then:

@@ -502,14 +502,14 @@ the same environment.
 
 ### What CodeQL analyzes (HFL-913)
 
-CodeQL's Go extractor extracts the source of every package the build loads
-that sits under the module root of a package it was asked to build, and
-only the types of the rest (the module cache). It ignores `paths-ignore`
-for `.go` files: in CodeQL's own source that setting reaches only the
-search for `.vue` and HTML files, and a probe on ack-extensions confirmed
-it (the same Go files in the database with and without it). So excluding
-code takes moving it, and a database is kept small by what the build asks
-for and where the code sits:
+CodeQL's Go extractor type-checks every package the build loads, from
+source, and extracts the source of each one that sits under the module root
+of a package it was asked to build; the rest (the module cache) it reads for
+types only. `paths-ignore` does drop Go files from the database: a probe on
+ack-extensions scanned 44 of 112 Go files with `services/**` and
+`cloudcontrol/**` ignored, and 819 of 976 without. It can't shrink the
+type-check, though, which is what ran the runners out of memory. So a
+database is kept small by what the build asks for and where the code sits:
 
 - `codeql_build` is the build command, run with CodeQL watching
   (`build-mode: manual`). Empty is autobuild, which the vendor repositories

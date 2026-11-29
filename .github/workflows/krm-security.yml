@@ -113,11 +113,11 @@ jobs:
           exit 1
 
   # CodeQL's Go extractor extracts the source of every package the build
-  # loads from under the module root, and ignores paths-ignore for .go
-  # files. So the operator repositories build their own code by hand
-  # (codeql-build) after moving generated API types and the upstream
-  # checkout outside (codeql-outside): CodeQL then reads those for types
-  # only, as it does the module cache (docs/krm-ci.md, section 7; HFL-913).
+  # loads from under the module root. So the operator repositories build
+  # their own code by hand (codeql-build) after moving generated API types
+  # and the upstream checkout outside (codeql-outside): CodeQL then reads
+  # those for types only, as it does the module cache, and never extracts
+  # them (docs/krm-ci.md, section 7; HFL-913).
   codeql:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
@@ -177,7 +177,11 @@ jobs:
         env:
           CMD: ${{ inputs.codeql-build }}
           GOFLAGS: -mod=mod
-        run: bash -euo pipefail -c "${CMD}"
+        run: |
+          bash -euo pipefail -c "${CMD}"
+          # -mod=mod may add or move requirements; show any drift from the
+          # real build's go.mod (codeql-outside's own edits included).
+          git diff --stat -- go.mod go.sum
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           ram: 12288
