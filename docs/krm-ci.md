@@ -313,6 +313,14 @@ in place on every run.
   the role write, maintain or admin comments `/review` (the comment's first
   line; bots don't count). Each `/review` reviews the head at that moment,
   once. A later push needs another `/review`.
+- A command comment (`/review`, `/ok-to-test-live`) is answered on the
+  pull request. It gets 👀 when its run starts, then 👍, 👎 or 😕 for the
+  outcome. It also gets one reply that quotes and links it. The run edits
+  that reply as it goes: started, waiting for the `live` approval, then the
+  verdict or the live result, or why it wasn't run. GitHub can't thread
+  conversation comments, so the reply is the thread. The reply and reaction
+  come from jobs that read no pull request code, and a bot's comment gets
+  none (HFL-897).
 - Opening or pushing pull requests, or commenting, costs us nothing unless
   a maintainer asks.
 - The decision is `gate.py admit`, unit-tested like the other gates.
