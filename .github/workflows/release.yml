@@ -9,10 +9,11 @@
 # request in every repository. This workflow only sends the event.
 #
 # It runs only on pushes to main, never for a pull request, so a fork never
-# sees the App's key. The token is scoped to the factory repository and
-# contents: write, which is what a repository_dispatch needs; it lives for
-# this job only. factory's schedule runs the job anyway, so a missed event
-# delays a release, it doesn't lose it.
+# sees the App's key. The App (highfivelabs-release-dispatch) is installed on
+# factory alone, with one permission, Actions: write: it can start factory's
+# release workflow and do nothing else. It can't push code or open PRs. Its
+# token lives for this job only. factory's schedule runs the job anyway, so a
+# missed start delays a release, it doesn't lose it.
 name: release
 
 on:
@@ -29,29 +30,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: The factory App's key is set here
+      - name: The dispatch App's key is set here
         env:
-          APP_ID: ${{ secrets.FACTORY_APP_ID }}
+          APP_ID: ${{ secrets.RELEASE_DISPATCH_APP_ID }}
         run: |
           if [ -z "${APP_ID}" ]; then
-            echo "::error::FACTORY_APP_ID and FACTORY_APP_PRIVATE_KEY are not available to krm-ci, so factory's release job was not started; its schedule will tag the release later (docs/krm-ci.md, \"How a change ships\")."
+            echo "::error::RELEASE_DISPATCH_APP_ID and RELEASE_DISPATCH_APP_PRIVATE_KEY are not set in krm-ci, so factory's release job was not started; its schedule will tag the release later (docs/krm-ci.md, \"How a change ships\")."
             exit 1
           fi
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.FACTORY_APP_ID }}
-          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.RELEASE_DISPATCH_APP_ID }}
+          private-key: ${{ secrets.RELEASE_DISPATCH_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: factory
-          permission-contents: write
+          permission-actions: write
       - env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY_OWNER}/factory/dispatches" \
-            -f event_type=changelog-release \
-            -f "client_payload[repo]=${GITHUB_REPOSITORY#*/}" \
-            -f "client_payload[sha]=${SHA}"
+          gh workflow run release.yml -R "${GITHUB_REPOSITORY_OWNER}/factory" -f "repo=${GITHUB_REPOSITORY#*/}"
           echo "Started factory's release job for ${GITHUB_REPOSITORY} ${SHA}." >> "${GITHUB_STEP_SUMMARY}"

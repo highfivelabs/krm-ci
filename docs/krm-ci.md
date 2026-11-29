@@ -122,7 +122,11 @@ To release, a pull request turns that section into `## [X.Y.Z] - YYYY-MM-DD`
 the merge, nobody does anything by hand (HFL-881):
 
 1. `.github/workflows/release.yml` sees `CHANGELOG.md` change on main and
-   sends `changelog-release` to factory, as the highfivelabs-factory App.
+   starts factory's `release.yml` for krm-ci. It runs as the
+   highfivelabs-release-dispatch App, installed on factory alone with only
+   Actions: write. Its keys are krm-ci's `RELEASE_DISPATCH_APP_ID` and
+   `RELEASE_DISPATCH_APP_PRIVATE_KEY` secrets. Without them, factory's
+   6-hourly schedule tags the release instead.
 2. factory's `release.yml` (`factory release`, its `docs/releases.md`) tags
    `vX.Y.Z` on the merge commit that added the section, as an annotated tag
    with the section as its message, and publishes a GitHub release with the
