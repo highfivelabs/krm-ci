@@ -32,6 +32,12 @@
 #   trust_offload           skip test and e2e on a pull request whose head
 #                           has a person's offload/ci success (the
 #                           repository's pre-push gate ran them)
+#   codeql_build            the weekly scan's CodeQL build command (build-mode
+#                           manual); "" is CodeQL's autobuild
+#   codeql_outside          directories (globs) moved out of the checkout
+#                           before that build, so CodeQL reads their types
+#                           and doesn't extract their source: generated API
+#                           types and the upstream checkout (HFL-913)
 #
 # Live runs stay off in a repository until its variable HFL_LIVE_ENABLED is
 # 'true': set it once the cloud trusts the repository's `live` environment
@@ -39,6 +45,8 @@
 
 [profile.vendor]
 test_shards = 1
+codeql_build = ""
+codeql_outside = ""
 trust_offload = true
 lint_setup = ""
 live = true
@@ -79,6 +87,11 @@ trust_offload = false
 # golangci-lint and govulncheck load the packages, which build against the
 # upstream checkout (go.mod replaces into third_party/): fetch it first.
 lint_setup = "task upstream"
+# CodeQL builds the repository's own module after moving the upstream
+# checkout outside: autobuild ran go mod tidy in it and extracted thousands
+# of upstream packages until the runner died (HFL-913).
+codeql_build = "go build ./..."
+codeql_outside = "third_party"
 live = false
 live_cloud = "none"
 live_command = ""
@@ -102,6 +115,8 @@ sweep = ""
 # runs exercise it.
 [profile.runtime]
 test_shards = 1
+codeql_build = ""
+codeql_outside = ""
 trust_offload = true
 lint_setup = ""
 live = false
@@ -139,6 +154,10 @@ name = "aso-extensions"
 profile = "operator"
 licenses_packages = "./cmd/manager"
 live_cloud = "azure"
+# The generated API types (192 of the repository's 196 MB of Go) go
+# outside too, each version a module of its own; the hand-written
+# customizations beside them stay in (HFL-913).
+codeql_outside = "third_party apis/arm/*/v*"
 security_cron = "40 9 * * 1"
 
 [[repo]]

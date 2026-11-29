@@ -30,3 +30,6 @@ jobs:
       ci-ref: @@{ci_ref}
       setup-command: @@{lint_setup}
       govulncheck-packages: @@{licenses_packages}
+      codeql-build: @@{codeql_build}
+      codeql-outside: @@{codeql_outside}
+      free-disk: @@{free_disk}

@@ -43,7 +43,7 @@ OUTPUTS = {
 RETIRED = {".github/dependabot.yml": "Renovate keeps dependencies current (HFL-730)"}
 # Values inserted as YAML scalars: quoted with JSON's escaping, which YAML's
 # double-quoted style reads the same way.
-QUOTED = {"setup", "lint_setup", "check", "e2e", "sibling", "sibling_ref", "licenses_packages", "live_command", "sweep", "live_cloud"}
+QUOTED = {"setup", "lint_setup", "check", "e2e", "sibling", "sibling_ref", "licenses_packages", "live_command", "sweep", "live_cloud", "codeql_build", "codeql_outside"}
 RAW = {"ci_ref", "ci_tag", "free_disk", "timeout", "live_timeout", "security_cron", "test_shards", "trust_offload"}
 FLAGS = {"live"}
 # The header every rendered file starts with (callers/*.yml); sync only

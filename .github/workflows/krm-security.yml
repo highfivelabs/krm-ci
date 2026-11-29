@@ -33,6 +33,18 @@ on:
         description: Runs before govulncheck and CodeQL load the packages (an operator repository's upstream checkout; the caller passes lint_setup); Task is installed when set
         type: string
         default: ""
+      codeql-build:
+        description: CodeQL's build command, run with CodeQL watching (build-mode manual; the operator profile's `go build ./...`). Empty is autobuild
+        type: string
+        default: ""
+      codeql-outside:
+        description: Directories (globs) moved out of the checkout before the CodeQL build, so CodeQL reads their types but doesn't extract their source (generated API types, the upstream checkout; ci/krm/codeql-outside.sh). Needs codeql-build
+        type: string
+        default: ""
+      free-disk:
+        description: Remove the runner's unused SDKs first in the CodeQL job (about 25 GB)
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -100,6 +112,12 @@ jobs:
           echo "::error::the scheduled scan found something on ${SHA:0:12}: ${FAILED} (the build doctor files this run in Linear)"
           exit 1
 
+  # CodeQL's Go extractor extracts the source of every package the build
+  # loads from under the module root, and ignores paths-ignore for .go
+  # files. So the operator repositories build their own code by hand
+  # (codeql-build) after moving generated API types and the upstream
+  # checkout outside (codeql-outside): CodeQL then reads those for types
+  # only, as it does the module cache (docs/krm-ci.md, section 7; HFL-913).
   codeql:
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
@@ -108,8 +126,25 @@ jobs:
       contents: read
       security-events: write
     steps:
+      # As in krm-ci.yml, but CodeQL's own bundle in the tool cache stays.
+      - if: inputs.free-disk && runner.environment == 'github-hosted'
+        working-directory: /
+        run: |
+          trash="$(sudo mktemp -d /.free-disk.XXXXXX)"
+          for d in /usr/share/dotnet /usr/local/lib/android /opt/ghc; do
+            [ -e "$d" ] && sudo mv "$d" "$trash/$(echo "$d" | tr / _)"
+          done
+          sudo setsid nohup rm -rf "$trash" >/dev/null 2>&1 < /dev/null &
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - if: inputs.codeql-outside != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: highfivelabs/krm-ci
+          ref: ${{ inputs.ci-ref }}
+          path: .hfl-ci
+          sparse-checkout: ci/krm
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -123,11 +158,30 @@ jobs:
         env:
           CMD: ${{ inputs.setup-command }}
         run: bash -euo pipefail -c "${CMD}"
+      - if: inputs.codeql-outside != ''
+        env:
+          GLOBS: ${{ inputs.codeql-outside }}
+        run: |
+          # shellcheck disable=SC2086 # one glob per word
+          .hfl-ci/ci/krm/codeql-outside.sh "${RUNNER_TEMP}/codeql-outside" ${GLOBS}
+          rm -rf .hfl-ci
+      # ram and threads leave the runner's agent room: a CodeQL that takes
+      # all 16 GB gets the runner killed ("lost communication").
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: go
-          build-mode: autobuild
+          build-mode: ${{ inputs.codeql-build != '' && 'manual' || 'autobuild' }}
+          ram: 12288
+          threads: 4
+      - if: inputs.codeql-build != ''
+        env:
+          CMD: ${{ inputs.codeql-build }}
+          GOFLAGS: -mod=mod
+        run: bash -euo pipefail -c "${CMD}"
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          ram: 12288
+          threads: 4
 
   scorecard:
     if: ${{ !github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
