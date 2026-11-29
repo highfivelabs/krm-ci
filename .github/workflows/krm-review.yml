@@ -242,6 +242,20 @@ jobs:
           gh api --paginate "repos/${REPO}/pulls/${NUMBER}/files" --jq '.[]' | jq -s . > pr/.hfl-review/files.json
           gh api "repos/${REPO}/pulls/${NUMBER}" -H "Accept: application/vnd.github.diff" > pr/.hfl-review/diff.patch || true
           gh api "repos/${REPO}/pulls/${NUMBER}" --jq '{title, body, user: .user.login, author_association, base: .base.ref, head_repo: .head.repo.full_name}' > pr/.hfl-review/pr.json
+          # Each krm-ci commit the diff pins, checked here, not by the author:
+          # on krm-ci's main (a fork's commit resolves too, and isn't), and
+          # which tags point at it (HFL-894). The reviewer reads pins.json.
+          python3 -I .hfl-ci/ci/krm/gate.py pins --diff pr/.hfl-review/diff.patch > "${RUNNER_TEMP}/pins.txt"
+          gh api --paginate repos/highfivelabs/krm-ci/tags --jq '.[] | [.commit.sha, .name] | @tsv' \
+            > "${RUNNER_TEMP}/krm-ci-tags.tsv" 2>/dev/null || : > "${RUNNER_TEMP}/krm-ci-tags.tsv"
+          while read -r sha; do
+            [[ -n "${sha}" ]] || continue
+            st="$(gh api "repos/highfivelabs/krm-ci/compare/${sha}...main" --jq .status 2>/dev/null || echo unknown)"
+            jq -n --arg sha "${sha}" --arg st "${st}" --rawfile tags "${RUNNER_TEMP}/krm-ci-tags.tsv" \
+              '{sha: $sha, on_main: ($st == "ahead" or $st == "identical"),
+                tags: [$tags | split("\n")[] | select(startswith($sha + "\t")) | split("\t")[1]]}'
+          done < "${RUNNER_TEMP}/pins.txt" | jq -s . > pr/.hfl-review/pins.json
+          cat pr/.hfl-review/pins.json
           # The generated-file globs come from the base branch, never the
           # pull request: otherwise it could call itself generated and slip
           # past the size limit.
