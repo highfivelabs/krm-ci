@@ -360,6 +360,16 @@ workflow the secrets, so it has to be treated as the dangerous part:
   every read is refused and the review fails closed on an empty review
   (HFL-878, 2026-11-28). `probe.sh` builds its checkout under `$HOME` and
   copies it out the same way, so it catches this.
+- Before the model runs, the job checks every `highfivelabs/krm-ci` commit
+  the diff pins (`uses: ...@<sha>`, `ci-ref:`). It asks the API whether the
+  commit is on krm-ci's `main`, and which tags point at it. GitHub resolves
+  a commit pushed to a fork as `owner/repo@sha` too, and the reviewer has
+  no network to tell them apart. The result goes to
+  `.hfl-review/pins.json`. A pin to a tagged commit on `main` whose
+  `# vX.Y.Z` comment matches is a release, not a finding; anything else is
+  `high`. Checked on confluent-krm-extensions#21's diff: with the real
+  `pins.json` it passes, and with `on_main: false` it fails with four high
+  findings (HFL-894).
 - The model's outputs are redacted (gate.py's secret patterns plus the
   model credentials' own values) before they leave the job.
 - The job that holds the model credential has no write access to GitHub.

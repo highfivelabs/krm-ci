@@ -684,6 +684,25 @@ def render_reply(command: str, state: str, *, user: str, comment_url: str, comme
     if state in ("success", "failure", "error"):
         said += f" {run}" + (f" · [Summary]({summary_url})" if summary_url else "")
     return f"{reply_marker(comment_id)}\n> {command}\n\n{who}'s [command]({comment_url}): {said}\n"
+# --- krm-ci pins a pull request adds (HFL-894) ---------------------------------
+
+# The reviewer has no network, so it can't tell a krm-ci release from a
+# commit pushed to a fork (GitHub resolves both as owner/repo@sha). The
+# workflow checks each pin these return against krm-ci's main and tags,
+# and hands the reviewer the result (.hfl-review/pins.json).
+_KRM_CI_PIN = re.compile(r"(?:\bhighfivelabs/krm-ci/[^@\s]+@|\bci-ref:\s*[\"']?)([0-9a-f]{40})\b")
+
+
+def krm_ci_pins(diff: str) -> list[str]:
+    """The krm-ci commits the diff's added lines pin, in order, once each."""
+    out: list[str] = []
+    for line in (diff or "").splitlines():
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        for sha in _KRM_CI_PIN.findall(line):
+            if sha not in out:
+                out.append(sha)
+    return out
 
 
 # --- govulncheck: what a pull request adds ------------------------------------
@@ -822,6 +841,8 @@ def main(argv=None) -> int:
     a.add_argument("--summary-url", default="")
     a = sub.add_parser("reaction")
     a.add_argument("--state", required=True, choices=REPLY_STATES)
+    a = sub.add_parser("pins")
+    a.add_argument("--diff", required=True)
     a = sub.add_parser("redact")
     a.add_argument("--file", required=True)
     a.add_argument("--redact-env", nargs="*", default=[])
@@ -917,6 +938,9 @@ def main(argv=None) -> int:
             return 0
         if args.cmd == "reaction":
             print(REPLY_REACTION[args.state])
+        if args.cmd == "pins":
+            with open(args.diff, encoding="utf-8", errors="replace") as fh:
+                print("\n".join(krm_ci_pins(fh.read())))
             return 0
         if args.cmd == "redact":
             try:

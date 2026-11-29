@@ -756,3 +756,31 @@ class Reply(unittest.TestCase):
         self.assertFalse(gate.decide_admit(event_name="issue_comment", event=event("looks good"), pr=pr()).command)
         bot = gate.decide_admit(event_name="issue_comment", event=event("/review", typ="Bot"), pr=pr(), commenter_role="write")
         self.assertFalse(bot.command)  # never answer a bot: two bots could answer each other forever
+class Pins(unittest.TestCase):
+    """The krm-ci commits a diff pins, for the workflow to verify (HFL-894)."""
+    A, B, R = "6ab558aa65bcbb8ee9a39e9613b017b9081d4017", "e0fe0541b6c18919068ca65d4b80575cf7fd7176", "22f47e6fcbc884902130c167015b22a5b4e6d654"
+    # From confluent-krm-extensions#21's diff (2026-11-29), trimmed.
+    DIFF = f"""diff --git a/.github/workflows/hfl-ci.yml b/.github/workflows/hfl-ci.yml
+--- a/.github/workflows/hfl-ci.yml
++++ b/.github/workflows/hfl-ci.yml
+@@ -7,7 +7,7 @@
+-    uses: highfivelabs/krm-ci/.github/workflows/krm-ci.yml@{B} # v1.2.8
++    uses: highfivelabs/krm-ci/.github/workflows/krm-ci.yml@{A} # v1.2.9
+-      ci-ref: {B}
++      ci-ref: {A}
+       sibling-ref: "{R}"
++    uses: highfivelabs/krm-ci/.github/workflows/krm-live.yml@{A} # v1.2.9
+"""
+
+    def test_added_krm_ci_pins_only(self):
+        self.assertEqual(gate.krm_ci_pins(self.DIFF), [self.A])
+
+    def test_the_runtime_pin_is_not_krm_ci(self):
+        d = self.DIFF.replace(f'       sibling-ref: "{self.R}"', f'+      sibling-ref: "{self.R}"')
+        self.assertEqual(gate.krm_ci_pins(d), [self.A])
+
+    def test_another_repository_is_not_krm_ci(self):
+        self.assertEqual(gate.krm_ci_pins(f"+    uses: someone/krm-ci/.github/workflows/x.yml@{self.A}\n"), [])
+
+    def test_no_pins(self):
+        self.assertEqual(gate.krm_ci_pins(""), [])
