@@ -30,6 +30,8 @@ jobs:
       setup-command: @@{setup}
       lint-setup-command: @@{lint_setup}
       check-command: @@{check}
+      duplication-command: @@{duplication_command}
+      duplication-mode: @@{duplication_mode}
       e2e-command: @@{e2e}
       free-disk: @@{free_disk}
       timeout-minutes: @@{timeout}

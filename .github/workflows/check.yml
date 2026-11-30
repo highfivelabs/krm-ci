@@ -30,6 +30,10 @@ jobs:
         with:
           version: 3.54.0
           repo-token: ${{ github.token }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
       - name: Tools
         run: ci/krm/tools.sh actionlint zizmor
       - name: Check
