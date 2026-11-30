@@ -69,3 +69,21 @@ from the same `ci-ref` as the reusable workflow.
 Before replacing CCE's guard, compare both implementations using the same pinned
 inputs: kind/identity, upstream matches, missing paths, classifications and
 failure results. Investigate differences before enabling enforcement.
+
+## Reference parity (HFL-933)
+
+The initial CCE implementation is preserved on `feat/hfl-933-duplication-guard`
+(commit `ba54716832fd`). On the CCE upstream pin
+`cfc94312852c056b52ee86bc2d30efdf0a8166db`, a temporary exporter of the
+reference coverage model produced v1 inventories and declarations. The shared
+validator matched all 203 reference CSV rows by kind and identity, upstream
+matches, missing field paths, classification and failure status: zero
+mismatches. Counts were 62 resource gaps, 1 field gap, 114 undeclared overlaps,
+4 duplicates and 22 unmapped entries (140 failures in enforce mode).
+
+This is parity of the classification engine, not proof of mapping completeness:
+the reference model excluded unmapped upstream kinds. Production adapters must
+resolve those identities rather than silently omit them. CCE migration and
+mandatory enforcement remain follow-up work under HFL-933; the reference
+validator should be removed from the eventual CCE integration, not maintained
+as a second engine.
