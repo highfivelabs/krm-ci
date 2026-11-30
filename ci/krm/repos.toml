@@ -136,6 +136,8 @@ live_timeout = 30
 [[repo]]
 name = "config-connector-extensions"
 profile = "operator"
+duplication_command = "GOTOOLCHAIN=auto hack/coverage/run.sh --inventory"
+duplication_mode = "audit"
 licenses_packages = "./cmd/manager ./cmd/operator"
 live_cloud = "gcp"
 # cmd/fakecloud, a test harness around Config Connector's own manager and
