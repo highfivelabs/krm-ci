@@ -44,6 +44,14 @@ on:
         description: The commit of highfivelabs/krm-ci this workflow is called at (the same SHA as in `uses:`); its ci/krm/ scripts and configs are used
         type: string
         required: true
+      duplication-command:
+        description: Adapter command producing upstream.json, extension.json and gaps.yaml in the caller repository root; empty disables the guard during onboarding
+        type: string
+        default: ""
+      duplication-mode:
+        description: audit or enforce
+        type: string
+        default: enforce
       check-command:
         description: The repository's hermetic check. BASE_SHA and HEAD_SHA are set for a selective run.
         type: string
@@ -554,8 +562,39 @@ jobs:
           kubectl get pods -A -o wide || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -n 100 || true
 
+  duplication-guard:
+    if: inputs.duplication-command != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: extension
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: highfivelabs/krm-ci
+          ref: ${{ inputs.ci-ref }}
+          path: .hfl-ci
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .hfl-ci/go.mod
+          cache: false
+      - working-directory: .hfl-ci
+        run: go build -o ../duplication-guard ./cmd/duplication-guard
+      - working-directory: extension
+        env:
+          CMD: ${{ inputs.duplication-command }}
+          MODE: ${{ inputs.duplication-mode }}
+        run: |
+          bash -euo pipefail -c "${CMD}"
+          ../duplication-guard -upstream upstream.json -extension extension.json -gaps gaps.yaml -mode "${MODE}"
+
   ci:
-    needs: [plan, lint, test, e2e]
+    needs: [plan, lint, test, e2e, duplication-guard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -564,7 +603,7 @@ jobs:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "plan, lint, test, e2e: ${RESULTS}"
+          echo "plan, lint, test, e2e, duplication-guard: ${RESULTS}"
           for r in ${RESULTS}; do
             case "${r}" in success|skipped) ;; *) exit 1 ;; esac
           done

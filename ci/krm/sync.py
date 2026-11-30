@@ -43,7 +43,7 @@ OUTPUTS = {
 RETIRED = {".github/dependabot.yml": "Renovate keeps dependencies current (HFL-730)"}
 # Values inserted as YAML scalars: quoted with JSON's escaping, which YAML's
 # double-quoted style reads the same way.
-QUOTED = {"setup", "lint_setup", "check", "e2e", "sibling", "sibling_ref", "licenses_packages", "live_command", "sweep", "live_cloud", "codeql_build", "codeql_outside"}
+QUOTED = {"duplication_command", "duplication_mode", "setup", "lint_setup", "check", "e2e", "sibling", "sibling_ref", "licenses_packages", "live_command", "sweep", "live_cloud", "codeql_build", "codeql_outside"}
 RAW = {"ci_ref", "ci_tag", "free_disk", "timeout", "live_timeout", "security_cron", "test_shards", "trust_offload"}
 FLAGS = {"live"}
 # The header every rendered file starts with (callers/*.yml); sync only
@@ -67,7 +67,9 @@ def load(path: str) -> list[dict]:
         prof = profiles.get(r.get("profile", ""))
         if prof is None:
             raise ValueError(f"{name}: unknown profile {r.get('profile')!r}")
-        merged = {**prof, **{k: v for k, v in r.items() if k != "profile"}}
+        merged = {"duplication_command": "", "duplication_mode": "enforce", **prof, **{k: v for k, v in r.items() if k != "profile"}}
+        if merged["duplication_mode"] not in ("audit", "enforce"):
+            raise ValueError(f"{name}: duplication_mode must be audit or enforce")
         for k in QUOTED | FLAGS | (RAW - {"ci_ref", "ci_tag"}):
             if k not in merged:
                 raise ValueError(f"{name}: {k} is not set (in the repository or its profile)")
@@ -114,7 +116,7 @@ def removed(repo: dict) -> dict[str, str]:
 
 
 def outputs(repo: dict, ref: str, tag: str = "untagged") -> dict[str, str]:
-    values = {**repo, "ci_ref": ref, "ci_tag": tag}
+    values = {"duplication_command": "", "duplication_mode": "enforce", **repo, "ci_ref": ref, "ci_tag": tag}
     out = {}
     for tmpl, dest in OUTPUTS.items():
         if tmpl == "hfl-live.yml" and not repo["live"]:
