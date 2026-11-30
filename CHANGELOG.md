@@ -13,6 +13,14 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-11-30
+
+### Added
+
+- Shared upstream duplication guard, v1 inventory and gap declaration contracts,
+  and reusable audit/enforcement CI job (HFL-934, #38).
+- Config Connector caller opts into inventory audit mode (HFL-933, HFL-935, #39).
+
 ## [1.4.0] - 2026-11-29
 
 ### Added
