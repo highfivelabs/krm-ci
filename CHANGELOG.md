@@ -13,6 +13,14 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Changed
+
+- The review reads only a pull request's regular files: `krm-review.yml`
+  deletes every symlink from the checkout before either pass and lists
+  them in the job summary (the diff still shows them). `probe.sh` adds a
+  symlink to a file outside the checkout, so a probe run shows whether the
+  sandbox alone refuses it (HFL-976).
+
 ## [1.5.0] - 2026-11-30
 
 ### Added

@@ -238,6 +238,13 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf pr/.git pr/.claude pr/.mcp.json pr/.hfl-review
+          # Only the pull request's regular files are read (HFL-976): a
+          # symlink could point anywhere on the runner, and the review needs
+          # none. The diff and file list below still show each one.
+          find pr -type l -print -delete > "${RUNNER_TEMP}/symlinks.txt"
+          if [[ -s "${RUNNER_TEMP}/symlinks.txt" ]]; then
+            { echo "Symlinks removed from the checkout before the review:"; sed 's/^/- /' "${RUNNER_TEMP}/symlinks.txt"; } >> "${GITHUB_STEP_SUMMARY}"
+          fi
           mkdir -p pr/.hfl-review
           gh api --paginate "repos/${REPO}/pulls/${NUMBER}/files" --jq '.[]' | jq -s . > pr/.hfl-review/files.json
           gh api "repos/${REPO}/pulls/${NUMBER}" -H "Accept: application/vnd.github.diff" > pr/.hfl-review/diff.patch || true
