@@ -1,7 +1,7 @@
 # Copyright 2026 High Five Labs
 # SPDX-License-Identifier: Apache-2.0
 #
-# Automated review of a pull request by Claude (docs/krm-ci.md, "The
+# Automated model review of a pull request (docs/krm-ci.md, "The
 # review"), called from each repository's hfl-review.yml on
 # pull_request_target and on issue_comment:
 #
@@ -39,6 +39,14 @@ on:
         description: The commit of highfivelabs/krm-ci this workflow is called at (the same SHA as in `uses:`)
         type: string
         required: true
+      provider:
+        description: "claude (default) or openai (explicit API credential)"
+        type: string
+        default: claude
+      openai-model:
+        description: Responses API model for both passes when provider is openai
+        type: string
+        default: gpt-6.2-sol
       security-model:
         type: string
         default: claude-opus-5-5
@@ -47,7 +55,7 @@ on:
         type: string
         default: claude-sonnet-5-5
       max-budget-usd:
-        description: The most each pass may spend (claude --max-budget-usd)
+        description: Maximum spend for each Claude pass (OpenAI uses token and input limits)
         type: string
         default: "3"
       max-changed-lines:
@@ -65,6 +73,8 @@ on:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
       ANTHROPIC_API_KEY:
+        required: false
+      OPENAI_API_KEY:
         required: false
 
 permissions: {}
@@ -288,7 +298,7 @@ jobs:
           echo "mode=${mode}" >> "${GITHUB_OUTPUT}"
 
       - name: Claude Code
-        if: steps.classify.outputs.mode == 'review'
+        if: steps.classify.outputs.mode == 'review' && inputs.provider == 'claude'
         env:
           VERSION: ${{ inputs.claude-code-version }}
         # An exact version (inputs.claude-code-version); npm checks the
@@ -299,14 +309,29 @@ jobs:
         if: steps.classify.outputs.mode == 'review'
         working-directory: pr
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.provider == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ inputs.provider == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          PROVIDER: ${{ inputs.provider }}
+          OPENAI_MODEL: ${{ inputs.openai-model }}
           MODEL: ${{ inputs.security-model }}
           BUDGET: ${{ inputs.max-budget-usd }}
         run: |
           set -uo pipefail
           w="${GITHUB_WORKSPACE}"
           k="${w}/.hfl-ci/ci/krm/review"
+          case "${PROVIDER}" in
+            openai)
+              rc=0
+              timeout 12m python3 -I "${k}/openai_review.py" . "${k}/security.md" \
+                "${k}/security.schema.json" "${OPENAI_MODEL}" > "${w}/security.json" || rc=$?
+              echo "${rc}" > "${w}/security.exit"
+              python3 -I "${w}/.hfl-ci/ci/krm/gate.py" redact --file "${w}/security.json" --redact-env OPENAI_API_KEY
+              exit $?
+              ;;
+            claude) ;;
+            *) echo 'Unsupported review provider' >&2; exit 1 ;;
+          esac
           # The checkout is under the runner's home (/home/runner/work), and
           # settings.json denies Read(~/**): the reviewer reads a copy outside
           # home, with every deny kept (HFL-878).
@@ -336,14 +361,29 @@ jobs:
         if: steps.classify.outputs.mode == 'review' && inputs.first-pass-model != ''
         working-directory: pr
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.provider == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ inputs.provider == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          PROVIDER: ${{ inputs.provider }}
+          OPENAI_MODEL: ${{ inputs.openai-model }}
           MODEL: ${{ inputs.first-pass-model }}
           BUDGET: ${{ inputs.max-budget-usd }}
         run: |
           set -uo pipefail
           w="${GITHUB_WORKSPACE}"
           k="${w}/.hfl-ci/ci/krm/review"
+          case "${PROVIDER}" in
+            openai)
+              rc=0
+              timeout 12m python3 -I "${k}/openai_review.py" . "${k}/first-pass.md" \
+                "${k}/first-pass.schema.json" "${OPENAI_MODEL}" > "${w}/first-pass.json" || rc=$?
+              echo "${rc}" > "${w}/first-pass.exit"
+              python3 -I "${w}/.hfl-ci/ci/krm/gate.py" redact --file "${w}/first-pass.json" --redact-env OPENAI_API_KEY
+              exit $?
+              ;;
+            claude) ;;
+            *) echo 'Unsupported review provider' >&2; exit 1 ;;
+          esac
           # The checkout is under the runner's home (/home/runner/work), and
           # settings.json denies Read(~/**): the reviewer reads a copy outside
           # home, with every deny kept (HFL-878).
@@ -373,7 +413,7 @@ jobs:
         run: |
           for f in security.json first-pass.json; do
             if [[ -f "${f}" ]]; then
-              jq -r --arg f "${f}" '"\($f): $\(.total_cost_usd // 0) \(.subtype // "no result")"' "${f}" >> "${GITHUB_STEP_SUMMARY}" || true
+              jq -r --arg f "${f}" '"\($f): \(.provider // "claude")/\(.model // "default") \(.subtype // "no result"); budget report: \(.total_cost_usd // "not reported")"' "${f}" >> "${GITHUB_STEP_SUMMARY}" || true
             fi
           done
 

@@ -419,6 +419,36 @@ workspace key with a monthly spend limit. Each pass is also capped by
 `max-changed-lines` (4,000 lines outside generated files) is not reviewed
 automatically: split it, or a maintainer reviews it by hand.
 
+### Optional OpenAI backend
+
+Claude remains the default. On a pilot repository, pass `provider: openai`
+to the reusable workflow (the standard caller reads `HFL_REVIEW_PROVIDER`).
+Set `HFL_REVIEW_OPENAI_API_KEY` to a scoped project service-account key;
+`HFL_REVIEW_OPENAI_MODEL` overrides the default `gpt-6.2-sol`. The hosted
+adapter calls the [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create).
+Eligible [ChatGPT subscription API credits](https://developers.openai.com/api/docs/guides/chatgpt-api-credits)
+may fund a linked API organization. Do not copy personal Codex login state
+into an Actions secret. Verify credits and spend settings before enabling
+the pilot; this backend does not automatically fall back to another credential.
+
+For OpenAI, the credentialed step submits only the complete diff, changed
+text files, and review metadata to one request per pass. The model gets no
+shell, filesystem, GitHub write credentials, or tools. Binary, oversize,
+or incomplete inputs cannot pass this backend; use the existing Claude
+path or split the change. Start with one repository and verify equivalent
+verdicts, including a fail-closed run, before rolling out to repositories
+that use the review to admit live runs.
+
+```mermaid
+flowchart LR
+    Admit[Admitted PR] --> Data[Untrusted checkout and review metadata]
+    Data --> Claude[Claude: restricted read-only tools]
+    Data --> OpenAI[OpenAI: bounded input, no tools]
+    Claude --> Gate[Deterministic security verdict]
+    OpenAI --> Gate
+    Gate --> Post[Separate job posts status and comment]
+```
+
 ## 6. Live runs (`krm-live.yml`)
 
 A live run is the only place a PR's code meets a credential. It needs
