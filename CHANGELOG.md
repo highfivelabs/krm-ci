@@ -13,6 +13,8 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-02
+
 ### Added
 
 - KRM review callers can opt in to an OpenAI Responses model with a scoped
