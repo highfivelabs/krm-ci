@@ -13,6 +13,12 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Added
+
+- KRM review callers can opt in to an OpenAI Responses model with a scoped
+  runner key. The adapter sends a bounded review bundle without tools and
+  preserves the existing security gate. Claude remains the default (HFL-985).
+
 ### Changed
 
 - The review reads only a pull request's regular files: `krm-review.yml`
