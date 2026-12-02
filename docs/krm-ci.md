@@ -431,8 +431,8 @@ may fund a linked API organization. Do not copy personal Codex login state
 into an Actions secret. Verify credits and spend settings before enabling
 the pilot; this backend does not automatically fall back to another credential.
 
-For OpenAI, the credentialed step submits only the complete diff, changed
-text files, and review metadata to one request per pass. The model gets no
+For OpenAI, the credentialed step submits only the complete SHA-pinned diff, changed
+text files, and minimal review metadata, rejecting known secret patterns before sending them to one request per pass. The model gets no
 shell, filesystem, GitHub write credentials, or tools. Binary, oversize,
 or incomplete inputs cannot pass this backend; use the existing Claude
 path or split the change. Start with one repository and verify equivalent

@@ -49,6 +49,11 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(backend.Incomplete):
             backend.context(self.root)
 
+    def test_known_credential_in_unmodified_context_is_rejected(self):
+        (self.root / "main.go").write_text("package p\n// sk-" + "proj-" + "x" * 30)
+        with self.assertRaisesRegex(backend.Incomplete, "credential"):
+            backend.context(self.root)
+
     def test_auth_errors_are_structured_for_both_personas(self):
         directory = Path(backend.__file__).parent
         for name in ("security", "first-pass"):

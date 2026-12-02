@@ -256,7 +256,7 @@ def classify_run_failure(claude_result, exit_code: int | None = None, job_result
         return "limit"
     if status >= 500 or _OVERLOADED.search(msg):
         return "overloaded"
-    if exit_code == 124:
+    if exit_code == 124 or subtype == "timeout":
         return "timeout"
     return "job" if job_failed and not claude_result.get("is_error") else "error"
 
@@ -283,7 +283,10 @@ def _run_failure(claude_result, exit_code, job_result, c: Classification, secret
     what, next_step = RUN_FAILURES[cause]
     provider = claude_result.get("provider") if isinstance(claude_result, dict) else None
     if provider == "openai":
-        if cause == "auth":
+        if cause == "timeout":
+            what = "the OpenAI review timed out"
+            next_step = "Retry once. If it repeats, split the change."
+        elif cause == "auth":
             what = "the OpenAI review credential is missing or unauthorized"
             next_step = "Check the configured OpenAI runner secret and its project access."
         elif cause == "limit":
@@ -300,7 +303,7 @@ def _run_failure(claude_result, exit_code, job_result, c: Classification, secret
     elif cause == "job":
         message = f"review job: {job_result}"
     elif exit_code not in (None, 0):
-        message = f"claude exited {exit_code}"
+        message = f"{provider or 'claude'} exited {exit_code}"
     if provider != "openai" and cause in ("auth", "sandbox") and REVIEW_WORKFLOW in c.sensitive:
         next_step = (f"This pull request changes `{REVIEW_WORKFLOW}`, but `/review` runs the default branch's copy, "
                      "so the change can't fix its own review. A maintainer reads the change and merges it without "
@@ -825,7 +828,8 @@ def main(argv=None) -> int:
     a.add_argument("--claude", required=True)
     a.add_argument("--classify", required=True)
     a.add_argument("--redact-env", nargs="*", default=[])
-    a.add_argument("--exit-file", help="a file holding claude's exit code (124: timed out)")
+    a.add_argument("--exit-file", help="a file holding the reviewer exit code (124: timed out)")
+    a.add_argument("--provider", default="claude", help="trusted reviewer selection for diagnostics")
     a.add_argument("--job-result", default="", help="the review job's result (needs.review.result)")
     a = sub.add_parser("live")
     a.add_argument("--event", required=True)
@@ -897,6 +901,8 @@ def main(argv=None) -> int:
                         exit_code = int(fh.read().strip())
                 except (OSError, ValueError):
                     exit_code = None
+            if not result and args.provider == "openai":
+                result = {"provider": "openai", "subtype": "error", "is_error": True}
             v = decide_verdict(result, c, [os.environ.get(n, "") for n in args.redact_env],
                                exit_code=exit_code, job_result=args.job_result)
             print(json.dumps(asdict(v)))
