@@ -318,6 +318,10 @@ jobs:
         # tarball against the registry's integrity hash.
         run: npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${VERSION}" # zizmor: ignore[adhoc-packages]
 
+      - name: Install pinned outbound secret scanner
+        if: steps.classify.outputs.mode == 'review' && inputs.provider == 'openai'
+        run: .hfl-ci/ci/krm/tools.sh gitleaks
+
       - name: Security review
         if: steps.classify.outputs.mode == 'review'
         working-directory: pr
@@ -337,7 +341,8 @@ jobs:
             openai)
               rc=0
               timeout 12m python3 -I "${k}/openai_review.py" . "${k}/security.md" \
-                "${k}/security.schema.json" "${OPENAI_MODEL}" > "${w}/security.json" || rc=$?
+                "${k}/security.schema.json" "${OPENAI_MODEL}" \
+                "$("${w}/.hfl-ci/ci/krm/tools.sh" --dir)/gitleaks" > "${w}/security.json" || rc=$?
               echo "${rc}" > "${w}/security.exit"
               python3 -I "${w}/.hfl-ci/ci/krm/gate.py" redact --file "${w}/security.json" --redact-env OPENAI_API_KEY
               exit $?
@@ -389,7 +394,8 @@ jobs:
             openai)
               rc=0
               timeout 12m python3 -I "${k}/openai_review.py" . "${k}/first-pass.md" \
-                "${k}/first-pass.schema.json" "${OPENAI_MODEL}" > "${w}/first-pass.json" || rc=$?
+                "${k}/first-pass.schema.json" "${OPENAI_MODEL}" \
+                "$("${w}/.hfl-ci/ci/krm/tools.sh" --dir)/gitleaks" > "${w}/first-pass.json" || rc=$?
               echo "${rc}" > "${w}/first-pass.exit"
               python3 -I "${w}/.hfl-ci/ci/krm/gate.py" redact --file "${w}/first-pass.json" --redact-env OPENAI_API_KEY
               exit $?

@@ -4,7 +4,9 @@
 import json
 import os
 import stat
+import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path, PurePosixPath
@@ -40,7 +42,24 @@ def read_file(root, relative):
     return data.decode("utf-8")
 
 
-def context(root):
+def scan(values, scanner):
+    """Scan original text, not JSON escapes, with a trusted default ruleset."""
+    with tempfile.TemporaryDirectory(prefix="krm-review-scan-") as d:
+        config = Path(d) / "gitleaks.toml"
+        config.write_text("[extend]\nuseDefault = true\n")
+        try:
+            completed = subprocess.run(
+                [scanner, "stdin", "--config", str(config), "--gitleaks-ignore-path", d,
+                 "--ignore-gitleaks-allow", "--redact=100", "--no-banner", "--timeout", "20"],
+                input="\n".join(values).encode(), cwd=d, env={},
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+        except (OSError, subprocess.TimeoutExpired):
+            raise Incomplete("outbound evidence scanner unavailable; no request made") from None
+        if completed.returncode:
+            raise Incomplete("outbound evidence failed the secret scan; no request made")
+
+
+def context(root, scanner=None):
     # The workflow has already copied only regular files into this
     # checkout and added its own metadata. These inputs are still data.
     folder = ".hfl-review/"
@@ -52,6 +71,7 @@ def context(root):
     if not evidence["diff.patch"].startswith("diff --git "):
         raise Incomplete("missing full diff")
     size = sum(len(s.encode()) for s in evidence.values())
+    source_text = list(evidence.values())
     evidence["changed_files"] = []
     for row in files:
         path = row["filename"]
@@ -71,9 +91,13 @@ def context(root):
         if size > LIMIT:
             raise Incomplete("review context too large")
         evidence["changed_files"].append({"path": path, "patch": patch, "head": current})
+        if current is not None:
+            source_text.append(current)
     packet = json.dumps(evidence, ensure_ascii=False)
     if redact(packet, []) != packet:
         raise Incomplete("possible credential found in review evidence; no request made")
+    if scanner is not None:
+        scan(source_text, scanner)
     return packet
 
 
@@ -109,14 +133,14 @@ def call(model, key, instructions, evidence, schema, opener=None):
 
 
 def main():
-    root, prompt, schema_path, model = sys.argv[1:]
+    root, prompt, schema_path, model, scanner = sys.argv[1:]
     result = {"provider": "openai", "subtype": "error", "is_error": True}
     try:
         key = os.environ.get("OPENAI_API_KEY", "")
         if not key:
             raise PermissionError("missing runner credential")
         instructions = Path(prompt).read_text()
-        packet = context(Path(root))
+        packet = context(Path(root), scanner)
         result = call(model, key, instructions, packet, json.loads(Path(schema_path).read_text()))
     except PermissionError:
         result.update(api_error_status=401, result="Missing or inaccessible OpenAI review credential.")

@@ -3,6 +3,7 @@
 """Contract checks for the opt-in hosted backend (no network or key)."""
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,12 +55,25 @@ class Evidence(unittest.TestCase):
         with self.assertRaisesRegex(backend.Incomplete, "credential"):
             backend.context(self.root)
 
+    def test_scanner_unavailable_fails_closed(self):
+        with self.assertRaisesRegex(backend.Incomplete, "scanner unavailable"):
+            backend.context(self.root, "/no/scanner")
+
+    @unittest.skipUnless(shutil.which("gitleaks"), "run task krm:tools before the integration check")
+    def test_baseline_scanner_catches_slack_format_and_ignores_author_allowlist(self):
+        # Split the synthetic test credential so the repository does not
+        # retain a literal scanner match at rest.
+        token = "xox" + "b-123456789012-123456789012-abcdefghijklmnopqrstuvwx"
+        (self.root / "main.go").write_text("package p\n// " + token + " // gitleaks:allow")
+        with self.assertRaisesRegex(backend.Incomplete, "failed the secret scan"):
+            backend.context(self.root, shutil.which("gitleaks"))
+
     def test_auth_errors_are_structured_for_both_personas(self):
         directory = Path(backend.__file__).parent
         for name in ("security", "first-pass"):
             run = subprocess.run([sys.executable, "-I", backend.__file__, str(self.root),
                                   str(directory / f"{name}.md"), str(directory / f"{name}.schema.json"),
-                                  "gpt-test"], capture_output=True, text=True, env={})
+                                  "gpt-test", "/no/scanner"], capture_output=True, text=True, env={})
             self.assertEqual(run.returncode, 1, run.stderr)
             data = json.loads(run.stdout)
             self.assertEqual(data["api_error_status"], 401)

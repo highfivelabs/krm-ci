@@ -432,7 +432,7 @@ into an Actions secret. Verify credits and spend settings before enabling
 the pilot; this backend does not automatically fall back to another credential.
 
 For OpenAI, the credentialed step submits only the complete SHA-pinned diff, changed
-text files, and minimal review metadata, rejecting known secret patterns before sending them to one request per pass. The model gets no
+text files, and minimal review metadata, scanning it with the pinned baseline Gitleaks rules before sending it to one request per pass. The model gets no
 shell, filesystem, GitHub write credentials, or tools. Binary, oversize,
 or incomplete inputs cannot pass this backend; use the existing Claude
 path or split the change. Start with one repository and verify equivalent
