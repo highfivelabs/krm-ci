@@ -35,7 +35,7 @@ jobs:
           go-version-file: go.mod
       - run: go test ./...
       - name: Tools
-        run: ci/krm/tools.sh actionlint zizmor
+        run: ci/krm/tools.sh actionlint zizmor gitleaks
       - name: Check
         env:
           GH_TOKEN: ${{ github.token }}

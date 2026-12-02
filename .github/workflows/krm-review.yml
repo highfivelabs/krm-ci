@@ -1,7 +1,7 @@
 # Copyright 2026 High Five Labs
 # SPDX-License-Identifier: Apache-2.0
 #
-# Automated review of a pull request by Claude (docs/krm-ci.md, "The
+# Automated model review of a pull request (docs/krm-ci.md, "The
 # review"), called from each repository's hfl-review.yml on
 # pull_request_target and on issue_comment:
 #
@@ -39,6 +39,14 @@ on:
         description: The commit of highfivelabs/krm-ci this workflow is called at (the same SHA as in `uses:`)
         type: string
         required: true
+      provider:
+        description: "claude (default) or openai (explicit API credential)"
+        type: string
+        default: claude
+      openai-model:
+        description: Responses API model for both passes when provider is openai
+        type: string
+        default: gpt-6.2-sol
       security-model:
         type: string
         default: claude-opus-5-5
@@ -47,7 +55,7 @@ on:
         type: string
         default: claude-sonnet-5-5
       max-budget-usd:
-        description: The most each pass may spend (claude --max-budget-usd)
+        description: Maximum spend for each Claude pass (OpenAI uses token and input limits)
         type: string
         default: "3"
       max-changed-lines:
@@ -65,6 +73,8 @@ on:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
       ANTHROPIC_API_KEY:
+        required: false
+      OPENAI_API_KEY:
         required: false
 
 permissions: {}
@@ -235,8 +245,11 @@ jobs:
           REPO: ${{ github.repository }}
           NUMBER: ${{ needs.admit.outputs.number }}
           BASE: ${{ needs.admit.outputs.base-sha }}
+          HEAD_SHA: ${{ needs.admit.outputs.sha }}
+          PROVIDER: ${{ inputs.provider }}
         run: |
           set -euo pipefail
+          [[ "$(git -C pr rev-parse HEAD)" == "${HEAD_SHA}" ]]
           rm -rf pr/.git pr/.claude pr/.mcp.json pr/.hfl-review
           # Only the pull request's regular files are read (HFL-976): a
           # symlink could point anywhere on the runner, and the review needs
@@ -246,9 +259,19 @@ jobs:
             { echo "Symlinks removed from the checkout before the review:"; sed 's/^/- /' "${RUNNER_TEMP}/symlinks.txt"; } >> "${GITHUB_STEP_SUMMARY}"
           fi
           mkdir -p pr/.hfl-review
-          gh api --paginate "repos/${REPO}/pulls/${NUMBER}/files" --jq '.[]' | jq -s . > pr/.hfl-review/files.json
-          gh api "repos/${REPO}/pulls/${NUMBER}" -H "Accept: application/vnd.github.diff" > pr/.hfl-review/diff.patch || true
-          gh api "repos/${REPO}/pulls/${NUMBER}" --jq '{title, body, user: .user.login, author_association, base: .base.ref, head_repo: .head.repo.full_name}' > pr/.hfl-review/pr.json
+          if [[ "${PROVIDER}" == openai ]]; then
+            # A PR number is mutable. Bind evidence to the same base/head
+            # pair that was admitted, even if a new push races this job.
+            [[ "${BASE}" =~ ^[0-9a-f]{40}$ && "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]]
+            comparison="repos/${REPO}/compare/${BASE}...${HEAD_SHA}"
+            gh api "${comparison}" --jq .files | jq -e 'if type == "array" and length < 300 then . else error("comparison file list missing or at API cap") end' > pr/.hfl-review/files.json
+            gh api "${comparison}" -H "Accept: application/vnd.github.diff" > pr/.hfl-review/diff.patch
+            gh api "repos/${REPO}/pulls/${NUMBER}" --jq '{title}' > pr/.hfl-review/pr.json
+          else
+            gh api --paginate "repos/${REPO}/pulls/${NUMBER}/files" --jq '.[]' | jq -s . > pr/.hfl-review/files.json
+            gh api "repos/${REPO}/pulls/${NUMBER}" -H "Accept: application/vnd.github.diff" > pr/.hfl-review/diff.patch || true
+            gh api "repos/${REPO}/pulls/${NUMBER}" --jq '{title, body, user: .user.login, author_association, base: .base.ref, head_repo: .head.repo.full_name}' > pr/.hfl-review/pr.json
+          fi
           # Each krm-ci commit the diff pins, checked here, not by the author:
           # on krm-ci's main (a fork's commit resolves too, and isn't), and
           # which tags point at it (HFL-894). The reviewer reads pins.json.
@@ -288,25 +311,45 @@ jobs:
           echo "mode=${mode}" >> "${GITHUB_OUTPUT}"
 
       - name: Claude Code
-        if: steps.classify.outputs.mode == 'review'
+        if: steps.classify.outputs.mode == 'review' && inputs.provider == 'claude'
         env:
           VERSION: ${{ inputs.claude-code-version }}
         # An exact version (inputs.claude-code-version); npm checks the
         # tarball against the registry's integrity hash.
         run: npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${VERSION}" # zizmor: ignore[adhoc-packages]
 
+      - name: Install pinned outbound secret scanner
+        if: steps.classify.outputs.mode == 'review' && inputs.provider == 'openai'
+        run: .hfl-ci/ci/krm/tools.sh gitleaks
+
       - name: Security review
         if: steps.classify.outputs.mode == 'review'
         working-directory: pr
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.provider == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ inputs.provider == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          PROVIDER: ${{ inputs.provider }}
+          OPENAI_MODEL: ${{ inputs.openai-model }}
           MODEL: ${{ inputs.security-model }}
           BUDGET: ${{ inputs.max-budget-usd }}
         run: |
           set -uo pipefail
           w="${GITHUB_WORKSPACE}"
           k="${w}/.hfl-ci/ci/krm/review"
+          case "${PROVIDER}" in
+            openai)
+              rc=0
+              timeout 12m python3 -I "${k}/openai_review.py" . "${k}/security.md" \
+                "${k}/security.schema.json" "${OPENAI_MODEL}" \
+                "$("${w}/.hfl-ci/ci/krm/tools.sh" --dir)/gitleaks" > "${w}/security.json" || rc=$?
+              echo "${rc}" > "${w}/security.exit"
+              python3 -I "${w}/.hfl-ci/ci/krm/gate.py" redact --file "${w}/security.json" --redact-env OPENAI_API_KEY
+              exit $?
+              ;;
+            claude) ;;
+            *) echo 'Unsupported review provider' >&2; exit 1 ;;
+          esac
           # The checkout is under the runner's home (/home/runner/work), and
           # settings.json denies Read(~/**): the reviewer reads a copy outside
           # home, with every deny kept (HFL-878).
@@ -336,14 +379,30 @@ jobs:
         if: steps.classify.outputs.mode == 'review' && inputs.first-pass-model != ''
         working-directory: pr
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.provider == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ inputs.provider == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          PROVIDER: ${{ inputs.provider }}
+          OPENAI_MODEL: ${{ inputs.openai-model }}
           MODEL: ${{ inputs.first-pass-model }}
           BUDGET: ${{ inputs.max-budget-usd }}
         run: |
           set -uo pipefail
           w="${GITHUB_WORKSPACE}"
           k="${w}/.hfl-ci/ci/krm/review"
+          case "${PROVIDER}" in
+            openai)
+              rc=0
+              timeout 12m python3 -I "${k}/openai_review.py" . "${k}/first-pass.md" \
+                "${k}/first-pass.schema.json" "${OPENAI_MODEL}" \
+                "$("${w}/.hfl-ci/ci/krm/tools.sh" --dir)/gitleaks" > "${w}/first-pass.json" || rc=$?
+              echo "${rc}" > "${w}/first-pass.exit"
+              python3 -I "${w}/.hfl-ci/ci/krm/gate.py" redact --file "${w}/first-pass.json" --redact-env OPENAI_API_KEY
+              exit $?
+              ;;
+            claude) ;;
+            *) echo 'Unsupported review provider' >&2; exit 1 ;;
+          esac
           # The checkout is under the runner's home (/home/runner/work), and
           # settings.json denies Read(~/**): the reviewer reads a copy outside
           # home, with every deny kept (HFL-878).
@@ -373,7 +432,7 @@ jobs:
         run: |
           for f in security.json first-pass.json; do
             if [[ -f "${f}" ]]; then
-              jq -r --arg f "${f}" '"\($f): $\(.total_cost_usd // 0) \(.subtype // "no result")"' "${f}" >> "${GITHUB_STEP_SUMMARY}" || true
+              jq -r --arg f "${f}" '"\($f): \(.provider // "claude")/\(.model // "default") \(.subtype // "no result"); budget report: \(.total_cost_usd // "not reported")"' "${f}" >> "${GITHUB_STEP_SUMMARY}" || true
             fi
           done
 
@@ -419,6 +478,7 @@ jobs:
           SHA: ${{ needs.admit.outputs.sha }}
           MODE: ${{ needs.review.outputs.mode }}
           REVIEW: ${{ needs.review.result }}
+          PROVIDER: ${{ inputs.provider }}
           REPLY: ${{ needs.ack.outputs.reply }}
           REACTION: ${{ needs.ack.outputs.reaction }}
           COMMENT_ID: ${{ github.event.comment.id }}
@@ -439,7 +499,7 @@ jobs:
             review:*)
               # A failed or cut-off run still gets a comment saying why (HFL-882).
               python3 -I "${gate}" verdict --claude out/security.json --classify out/classify.json \
-                --exit-file out/security.exit --job-result "${REVIEW}" > verdict.json || true
+                --exit-file out/security.exit --job-result "${REVIEW}" --provider "${PROVIDER}" > verdict.json || true
               state="$(jq -r .state verdict.json)" desc="$(jq -r .description verdict.json)"; post_comment=true ;;
             *)
               state=error desc="The review did not run to the end (${REVIEW})"; post_comment=false ;;
