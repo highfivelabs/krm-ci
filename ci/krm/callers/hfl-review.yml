@@ -40,6 +40,7 @@ jobs:
     with:
       ci-ref: @@{ci_ref}
       provider: ${{ vars.HFL_REVIEW_PROVIDER || 'claude' }}
+      auth: ${{ vars.HFL_REVIEW_AUTH || 'subscription' }}
       openai-model: ${{ vars.HFL_REVIEW_OPENAI_MODEL || 'gpt-6.2-sol' }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

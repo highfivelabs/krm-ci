@@ -43,6 +43,14 @@ on:
         description: "claude (default) or openai (explicit API credential)"
         type: string
         default: claude
+      auth:
+        description: >-
+          Which credential the review may use: subscription (default; claude
+          only, on CLAUDE_CODE_OAUTH_TOKEN, never an API key) or api-key
+          (ANTHROPIC_API_KEY or OPENAI_API_KEY, billed by the API). A missing
+          or mismatched credential is an error status, never a fallback.
+        type: string
+        default: subscription
       openai-model:
         description: Responses API model for both passes when provider is openai
         type: string
@@ -326,10 +334,12 @@ jobs:
         if: steps.classify.outputs.mode == 'review'
         working-directory: pr
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.provider == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          ANTHROPIC_API_KEY: ${{ inputs.provider == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
-          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          # Only the credential the auth mode names reaches the step (HFL-1000).
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.provider == 'claude' && inputs.auth == 'subscription' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ inputs.provider == 'claude' && inputs.auth == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && inputs.auth == 'api-key' && secrets.OPENAI_API_KEY || '' }}
           PROVIDER: ${{ inputs.provider }}
+          AUTH: ${{ inputs.auth }}
           OPENAI_MODEL: ${{ inputs.openai-model }}
           MODEL: ${{ inputs.security-model }}
           BUDGET: ${{ inputs.max-budget-usd }}
@@ -337,6 +347,14 @@ jobs:
           set -uo pipefail
           w="${GITHUB_WORKSPACE}"
           k="${w}/.hfl-ci/ci/krm/review"
+          # The auth mode's credential, or no review: a subscription run
+          # never falls back to an API key (HFL-1000).
+          if ! python3 -I "${w}/.hfl-ci/ci/krm/gate.py" credential --provider "${PROVIDER}" --auth "${AUTH}" \
+              > "${w}/security.json"; then
+            echo 3 > "${w}/security.exit"
+            jq -r .result "${w}/security.json"
+            exit 0
+          fi
           case "${PROVIDER}" in
             openai)
               rc=0
@@ -355,15 +373,17 @@ jobs:
           # home, with every deny kept (HFL-878).
           rv="$(mktemp -d /tmp/hfl-review.XXXXXX)"
           cp -a . "${rv}/pr" && cd "${rv}/pr"
-          # Subscription token first (factory review/README.md, "Billing:
-          # subscription only"). --bare reads only ANTHROPIC_API_KEY, so with
-          # the token it runs without --bare, CLAUDE.md and auto-memory off;
-          # setting sources, hooks and MCP stay off either way (probe.sh).
-          bare=(--bare)
-          if [[ -n "${CLAUDE_CODE_OAUTH_TOKEN}" ]]; then
+          # The auth mode picks the credential (checked above). --bare reads
+          # only ANTHROPIC_API_KEY, so a subscription run goes without --bare,
+          # CLAUDE.md and auto-memory off; setting sources, hooks and MCP stay
+          # off either way (probe.sh).
+          if [[ "${AUTH}" == subscription ]]; then
             unset ANTHROPIC_API_KEY
             export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
             bare=()
+          else
+            unset CLAUDE_CODE_OAUTH_TOKEN
+            bare=(--bare)
           fi
           rc=0
           timeout 25m claude -p ${bare[@]+"${bare[@]}"} --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \
@@ -379,10 +399,12 @@ jobs:
         if: steps.classify.outputs.mode == 'review' && inputs.first-pass-model != ''
         working-directory: pr
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.provider == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          ANTHROPIC_API_KEY: ${{ inputs.provider == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
-          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          # Only the credential the auth mode names reaches the step (HFL-1000).
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.provider == 'claude' && inputs.auth == 'subscription' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ inputs.provider == 'claude' && inputs.auth == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ inputs.provider == 'openai' && inputs.auth == 'api-key' && secrets.OPENAI_API_KEY || '' }}
           PROVIDER: ${{ inputs.provider }}
+          AUTH: ${{ inputs.auth }}
           OPENAI_MODEL: ${{ inputs.openai-model }}
           MODEL: ${{ inputs.first-pass-model }}
           BUDGET: ${{ inputs.max-budget-usd }}
@@ -390,6 +412,13 @@ jobs:
           set -uo pipefail
           w="${GITHUB_WORKSPACE}"
           k="${w}/.hfl-ci/ci/krm/review"
+          # The auth mode's credential, or no review: a subscription run
+          # never falls back to an API key (HFL-1000).
+          if ! python3 -I "${w}/.hfl-ci/ci/krm/gate.py" credential --provider "${PROVIDER}" --auth "${AUTH}" \
+              > "${w}/first-pass.json"; then
+            jq -r .result "${w}/first-pass.json"
+            exit 0
+          fi
           case "${PROVIDER}" in
             openai)
               rc=0
@@ -408,15 +437,17 @@ jobs:
           # home, with every deny kept (HFL-878).
           rv="$(mktemp -d /tmp/hfl-review.XXXXXX)"
           cp -a . "${rv}/pr" && cd "${rv}/pr"
-          # Subscription token first (factory review/README.md, "Billing:
-          # subscription only"). --bare reads only ANTHROPIC_API_KEY, so with
-          # the token it runs without --bare, CLAUDE.md and auto-memory off;
-          # setting sources, hooks and MCP stay off either way (probe.sh).
-          bare=(--bare)
-          if [[ -n "${CLAUDE_CODE_OAUTH_TOKEN}" ]]; then
+          # The auth mode picks the credential (checked above). --bare reads
+          # only ANTHROPIC_API_KEY, so a subscription run goes without --bare,
+          # CLAUDE.md and auto-memory off; setting sources, hooks and MCP stay
+          # off either way (probe.sh).
+          if [[ "${AUTH}" == subscription ]]; then
             unset ANTHROPIC_API_KEY
             export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
             bare=()
+          else
+            unset CLAUDE_CODE_OAUTH_TOKEN
+            bare=(--bare)
           fi
           rc=0
           timeout 15m claude -p ${bare[@]+"${bare[@]}"} --setting-sources "" --settings "${k}/settings.json" --strict-mcp-config \

@@ -532,6 +532,71 @@ class Admit(unittest.TestCase):
         self.assertFalse(gate.decide_admit(event_name="pull_request", event={"action": "opened"}, pr=fullpr("OWNER")).run)
 
 
+class CredentialPolicy(unittest.TestCase):
+    """HFL-1000: the auth mode names the one credential a review may use;
+    anything else stops the review instead of falling back."""
+    OAT = "sk-ant-oat01-" + "t" * 40
+    API = "sk-ant-api03-" + "k" * 40
+    OPENAI = "sk-proj-" + "o" * 40
+
+    def why(self, provider, auth, **env):
+        return gate.credential_policy(provider, auth, env)
+
+    def test_allowed(self):
+        self.assertEqual(self.why("claude", "subscription", CLAUDE_CODE_OAUTH_TOKEN=self.OAT), "")
+        self.assertEqual(self.why("claude", "api-key", ANTHROPIC_API_KEY=self.API), "")
+        self.assertEqual(self.why("openai", "api-key", OPENAI_API_KEY=self.OPENAI), "")
+
+    def test_subscription_never_falls_back_to_an_api_key(self):
+        why = self.why("claude", "subscription", ANTHROPIC_API_KEY=self.API)
+        self.assertIn("API key", why)
+        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", self.why("claude", "subscription"))
+        self.assertTrue(self.why("claude", "subscription", CLAUDE_CODE_OAUTH_TOKEN=self.OAT, OPENAI_API_KEY=self.OPENAI))
+
+    def test_api_key_stored_as_the_subscription_token(self):
+        self.assertIn("API key", self.why("claude", "subscription", CLAUDE_CODE_OAUTH_TOKEN=self.API))
+
+    def test_subscription_token_stored_as_the_api_key(self):
+        self.assertIn("subscription token", self.why("claude", "api-key", ANTHROPIC_API_KEY=self.OAT))
+
+    def test_api_key_mode_takes_one_credential(self):
+        self.assertTrue(self.why("claude", "api-key"))
+        self.assertTrue(self.why("claude", "api-key", ANTHROPIC_API_KEY=self.API, CLAUDE_CODE_OAUTH_TOKEN=self.OAT))
+        self.assertTrue(self.why("openai", "api-key"))
+        self.assertTrue(self.why("openai", "api-key", OPENAI_API_KEY=self.OPENAI, CLAUDE_CODE_OAUTH_TOKEN=self.OAT))
+
+    def test_openai_has_no_subscription_mode(self):
+        why = self.why("openai", "subscription", OPENAI_API_KEY=self.OPENAI)
+        self.assertIn("public repositories", why)
+
+    def test_unknown_mode_or_provider(self):
+        self.assertIn("unknown auth mode", self.why("claude", "oauth", CLAUDE_CODE_OAUTH_TOKEN=self.OAT))
+        self.assertIn("unknown auth mode", self.why("claude", "", CLAUDE_CODE_OAUTH_TOKEN=self.OAT))
+        self.assertIn("unknown provider", self.why("gemini", "api-key"))
+
+    def test_reasons_never_hold_a_credential(self):
+        for provider in ("claude", "openai", "x"):
+            for auth in ("subscription", "api-key", "z"):
+                why = self.why(provider, auth, CLAUDE_CODE_OAUTH_TOKEN=self.API, ANTHROPIC_API_KEY=self.OAT,
+                               OPENAI_API_KEY=self.OPENAI)
+                for secret in (self.OAT, self.API, self.OPENAI):
+                    self.assertNotIn(secret[8:20], why)
+
+    def test_refusal_is_an_error_verdict_naming_the_cause(self):
+        refusal = {"provider": "claude", "subtype": "credential_policy", "is_error": True,
+                   "result": self.why("claude", "subscription")}
+        v = gate.decide_verdict(refusal, gate.Classification(files=1, changed_lines=1), exit_code=3)
+        self.assertEqual((v.state, v.cause), ("error", "policy"))
+        self.assertEqual(v.description,
+                         "Security review did not complete: the review's credential does not match its auth mode")
+        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", v.message)
+        self.assertIn("HFL_REVIEW_AUTH", v.next_step)
+        openai = dict(refusal, provider="openai", result=self.why("openai", "subscription"))
+        v = gate.decide_verdict(openai, gate.Classification(files=1, changed_lines=1), exit_code=3)
+        self.assertEqual(v.cause, "policy")
+        self.assertIn("public repositories", v.message)
+
+
 class CLI(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gate.py"), *args],
@@ -565,6 +630,24 @@ class CLI(unittest.TestCase):
             r = self.run_cli("verdict", "--claude", missing, "--classify", cl,
                              "--exit-file", os.path.join(d, "nope"), "--job-result", "failure")
             self.assertEqual(json.loads(r.stdout)["cause"], "job")
+
+    def test_credential_cli(self):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY")}
+        gp = os.path.join(os.path.dirname(__file__), "gate.py")
+        key = "sk-ant-api03-" + "q" * 40
+
+        def run_cli(auth, **extra):
+            return subprocess.run([sys.executable, "-I", gp, "credential", "--provider", "claude", "--auth", auth],
+                                  capture_output=True, text=True, env={**env, **extra})
+        r = run_cli("subscription", ANTHROPIC_API_KEY=key)
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(json.loads(r.stdout)["subtype"], "credential_policy")
+        self.assertNotIn(key[8:], r.stdout + r.stderr)
+        r = run_cli("subscription", CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat01-" + "t" * 40)
+        self.assertEqual(r.returncode, 0)
+        self.assertTrue(json.loads(r.stdout)["ok"])
+        self.assertNotIn("t" * 40, r.stdout)
 
     def test_live_roundtrip(self):
         with tempfile.TemporaryDirectory() as d:

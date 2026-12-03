@@ -345,9 +345,9 @@ workflow the secrets, so it has to be treated as the dangerous part:
   sourced.
 - Claude Code runs with `--setting-sources "" --strict-mcp-config
   --tools Read,Grep,Glob --permission-mode dontAsk` and
-  `ci/krm/review/settings.json`, plus `--bare` when the credential is an API
-  key. `--bare` never reads an OAuth token, so with `CLAUDE_CODE_OAUTH_TOKEN`
-  (preferred when both are set) it runs without `--bare`, with
+  `ci/krm/review/settings.json`, plus `--bare` when the auth mode is
+  `api-key`. `--bare` never reads an OAuth token, so with `subscription`
+  (the default, on `CLAUDE_CODE_OAUTH_TOKEN`) it runs without `--bare`, with
   `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
   `task krm:probe` checks both modes. That means:
   - no hooks;
@@ -412,9 +412,27 @@ workflow the secrets, so it has to be treated as the dangerous part:
   - Each run cost a few cents and took under 25 seconds.
 - Run `task krm:probe` again before moving `claude-code-version`.
 
-**Model credential:** the secret `CLAUDE_CODE_OAUTH_TOKEN` (a subscription
-token from `claude setup-token`, used first when set) or `ANTHROPIC_API_KEY`. Use a dedicated
-workspace key with a monthly spend limit. Each pass is also capped by
+**Model credential:** the caller's auth mode (`auth`, which the standard
+caller reads from `HFL_REVIEW_AUTH`) names the one credential a review may
+use (HFL-1000):
+
+| `auth` | Provider | Credential | Billing |
+| --- | --- | --- | --- |
+| `subscription` (default) | `claude` | `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token` | The subscription's usage limits |
+| `api-key` | `claude` | `ANTHROPIC_API_KEY`, a dedicated workspace key with a monthly spend limit | API usage |
+| `api-key` | `openai` | `HFL_REVIEW_OPENAI_API_KEY` | API usage |
+
+The step gets only that credential, and `gate.py credential` checks it
+before any model runs. A missing token, an API key stored as the
+subscription token (or the reverse), or `openai` with `subscription` stops
+the review with the status "Security review did not complete: the review's
+credential does not match its auth mode". It never falls back to another
+credential, so a lost subscription token can't start API billing. A
+subscription that runs out of usage is an error status too ("the
+subscription's usage limit was reached"), retried with `/review` after the
+reset. OpenAI documents ChatGPT-managed Codex sign-in for CI only on
+trusted private automation and not for public repositories, so `openai`
+has no subscription mode here. Each pass is also capped by
 `--max-budget-usd` (default $3) and a timeout. A PR changing more than
 `max-changed-lines` (4,000 lines outside generated files) is not reviewed
 automatically: split it, or a maintainer reviews it by hand.
@@ -583,7 +601,7 @@ shutdown signal").
 | Security | Secret scanning and push protection; private vulnerability reporting; Dependabot alerts and security updates |
 | Environments | `live`, with required reviewers and deployment branches `main` |
 | Variables | `HFL_REVIEW_ENABLED`, `HFL_LIVE_ENABLED`, `HFL_LIVE_TARGET`, `HFL_LIVE_GCP_WIF_PROVIDER` / `_GCP_SERVICE_ACCOUNT` / `_AWS_ROLE_ARN` / `_AZURE_*` |
-| Secrets | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (organization secret) |
+| Secrets | `CLAUDE_CODE_OAUTH_TOKEN` (organization secret; `ANTHROPIC_API_KEY` or `HFL_REVIEW_OPENAI_API_KEY` only with `HFL_REVIEW_AUTH=api-key`) |
 | Actions access | Public repository; callers need no access setting. While a caller is private, a reusable workflow can't check out `highfivelabs/krm-ci` with the caller's `GITHUB_TOKEN`, so the baseline only runs once both are public |
 | Files | `SECURITY.md` (report privately through GitHub), `CODEOWNERS` |
 
