@@ -13,6 +13,8 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-03
+
 ### Changed
 
 - The review's caller names its auth mode (`auth`, from `HFL_REVIEW_AUTH`):
