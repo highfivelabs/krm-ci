@@ -14,8 +14,6 @@ name: dagger
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/hfl-1010-dagger-check]
 
 permissions: {}
 
