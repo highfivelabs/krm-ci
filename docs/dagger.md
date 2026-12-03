@@ -19,14 +19,17 @@ check.yml and `hack/check.sh`.
 | Tool | Version | From |
 | --- | --- | --- |
 | Go | go.mod's (`go 1.25`: the newest 1.25 image, as setup-go takes the newest 1.25) | `golang:<version>-trixie` |
-| task | 3.54.0 | check.yml's `arduino/setup-task` step |
+| task | 3.54.0 | check.yml's top-level `TASK_VERSION`, which its setup-task step installs |
 | actionlint, zizmor, gitleaks | 1.7.12, 1.33.1, 8.30.1 | `ci/krm/tools.sh`, by checksum (check.yml's "Tools" step) |
 | shellcheck | 0.11.0 | `dagger/main.go`, by checksum |
 | python3, git | Debian trixie's | the image |
 
 The Dagger engine is v0.21.12, as the other repositories' modules pin it.
 No credentials reach the container: zizmor runs its offline audits only
-(check.yml passes the read-only `GITHUB_TOKEN`, which adds the online ones).
+(check.yml passes the read-only `GITHUB_TOKEN`, which adds the online ones),
+and the module leaves local credential files out of the build context
+(`.env` and the like, keys, `.netrc`, cloud credential JSON, `*.tfvars`;
+the list is in `dagger/main.go`).
 
 The module leaves the repository's `.git` out (a worktree's is a pointer
 file) and makes a one-commit repository in the container, because

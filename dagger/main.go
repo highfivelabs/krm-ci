@@ -10,8 +10,8 @@
 // check`: the gate and sync tests, a render of every repository's callers,
 // the shared Taskfiles, the licence headers, shellcheck, actionlint and
 // zizmor). This module only supplies the toolchain, at the versions the
-// repository already pins: Go from go.mod, task from check.yml's setup-task
-// step, actionlint, zizmor and gitleaks from ci/krm/tools.sh (by checksum),
+// repository already pins: Go from go.mod, task from check.yml's
+// TASK_VERSION, actionlint, zizmor and gitleaks from ci/krm/tools.sh (by checksum),
 // and shellcheck below, which nothing else pins. It needs no credentials:
 // zizmor runs its offline audits only.
 package main
@@ -50,11 +50,12 @@ shellcheck --version
 `
 
 func New(
-	// The repository. Ignored: git's own state and the local session
-	// state, so the build context is what a clean checkout holds plus any
-	// uncommitted edits.
+	// The repository. Ignored: git's own state, the local session state
+	// and local credential files (.env and the like, keys, cloud
+	// credentials), so the build context is what a clean checkout holds
+	// plus any uncommitted edits, and no local secret reaches the engine.
 	// +defaultPath="/"
-	// +ignore=[".git", ".worktrees", "bin", ".coord", ".claude", ".task", "**/__pycache__", "dagger/internal", "dagger/dagger.gen.go"]
+	// +ignore=[".git", ".worktrees", "bin", ".coord", ".claude", ".task", "**/__pycache__", "dagger/internal", "dagger/dagger.gen.go", "**/.env", "**/.env.*", "**/.envrc", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/.netrc", "**/.npmrc", "**/.pypirc", "**/.git-credentials", "**/credentials*.json", "**/*service-account*.json", "**/*.tfvars"]
 	source *dagger.Directory,
 ) *Ci {
 	return &Ci{Source: source}
@@ -63,8 +64,9 @@ func New(
 var (
 	toolchainRE = regexp.MustCompile(`(?m)^toolchain go([0-9][0-9.]*)\s*(//.*)?$`)
 	goRE        = regexp.MustCompile(`(?m)^go ([0-9][0-9.]*)\s*(//.*)?$`)
-	// check.yml's arduino/setup-task step, and the version under its with:.
-	taskRE = regexp.MustCompile(`arduino/setup-task@[^\n]*\n\s+with:\n\s+version: *['"]?([0-9][^'"\s]*)`)
+	// check.yml's top-level env TASK_VERSION (two spaces of indent, not a
+	// job's or a step's), which its setup-task step installs.
+	taskRE = regexp.MustCompile(`(?m)^  TASK_VERSION: *['"]?([0-9][^'"\s]*)['"]?\s*$`)
 )
 
 // goVersion is the Go go.mod asks for: its toolchain line, else its go line
@@ -81,7 +83,7 @@ func goVersion(gomod string) (string, error) {
 }
 
 // Toolchain is the container the check runs in: Go at go.mod's version,
-// task at check.yml's, ci/krm/tools.sh's actionlint, zizmor and gitleaks,
+// task at check.yml's TASK_VERSION, ci/krm/tools.sh's actionlint, zizmor and gitleaks,
 // shellcheck, python3 and git.
 func (m *Ci) Toolchain(ctx context.Context) (*dagger.Container, error) {
 	gomod, err := m.Source.File("go.mod").Contents(ctx)
@@ -98,7 +100,7 @@ func (m *Ci) Toolchain(ctx context.Context) (*dagger.Container, error) {
 	}
 	t := taskRE.FindStringSubmatch(checkyml)
 	if t == nil {
-		return nil, fmt.Errorf("check.yml has no setup-task version")
+		return nil, fmt.Errorf("check.yml's env pins no TASK_VERSION")
 	}
 	return dag.Container().From("golang:"+gover+"-trixie").
 		WithExec([]string{"sh", "-c", "apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 xz-utils >/dev/null && rm -rf /var/lib/apt/lists/*"}).
