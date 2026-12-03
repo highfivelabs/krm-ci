@@ -230,7 +230,54 @@ RUN_FAILURES = {
                 "`/review` again won't help until one of those changes."),
     "error": ("Claude Code reported an error",
               "Comment `/review` again. If it repeats, start from Claude Code's message above."),
+    "policy": ("the review's credential does not match its auth mode",
+               "The message above names the mismatch. Fix the secret or the caller's `HFL_REVIEW_AUTH` "
+               "(`subscription`, the default, or `api-key`); `/review` again won't help until then."),
 }
+
+# The caller's auth mode says which credential a review may use (HFL-1000).
+# `subscription` runs only on a subscription token and never on an API key,
+# so a missing token stops the review instead of billing an API account.
+AUTH_MODES = ("subscription", "api-key")
+_ANTHROPIC_API_KEY_PREFIX = "sk-ant-api"
+_ANTHROPIC_OAUTH_PREFIX = "sk-ant-oat"
+
+
+def credential_policy(provider: str, auth: str, env: dict) -> str:
+    """Why this provider/auth pair can't run with the credentials in env, or
+    "" when it can. Reads only presence and the vendor prefix of each value,
+    and never returns any part of one."""
+    claude_token = env.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+    anthropic_key = env.get("ANTHROPIC_API_KEY", "")
+    openai_key = env.get("OPENAI_API_KEY", "")
+    if auth not in AUTH_MODES:
+        return f"unknown auth mode {auth[:40]!r}: want subscription or api-key"
+    if provider == "claude":
+        if auth == "subscription":
+            if anthropic_key or openai_key:
+                return "subscription auth was handed an API key; it runs on CLAUDE_CODE_OAUTH_TOKEN alone"
+            if not claude_token:
+                return "subscription auth needs the CLAUDE_CODE_OAUTH_TOKEN secret (claude setup-token); no API key is used instead"
+            if claude_token.startswith(_ANTHROPIC_API_KEY_PREFIX):
+                return "CLAUDE_CODE_OAUTH_TOKEN holds an Anthropic API key, not a subscription token"
+            return ""
+        if claude_token or openai_key:
+            return "api-key auth was handed another credential; it runs on ANTHROPIC_API_KEY alone"
+        if not anthropic_key:
+            return "api-key auth needs the ANTHROPIC_API_KEY secret"
+        if anthropic_key.startswith(_ANTHROPIC_OAUTH_PREFIX):
+            return "ANTHROPIC_API_KEY holds a subscription token; use auth subscription"
+        return ""
+    if provider == "openai":
+        if auth == "subscription":
+            return ("OpenAI review runs only on an API key: ChatGPT sign-in is not for public repositories' CI. "
+                    "Set HFL_REVIEW_AUTH=api-key with a project key, or use provider claude")
+        if claude_token or anthropic_key:
+            return "api-key auth was handed another credential; it runs on OPENAI_API_KEY alone"
+        if not openai_key:
+            return "api-key auth needs the HFL_REVIEW_OPENAI_API_KEY secret"
+        return ""
+    return f"unknown provider {provider[:40]!r}"
 
 _AUTH = re.compile(r"not logged in|/login|invalid api key|oauth|authenticat|unauthori[sz]ed|invalid.*credential", re.I)
 _LIMIT = re.compile(r"usage limit|rate.?limit|limit reached|too many requests|out of (?:extra )?usage", re.I)
@@ -243,6 +290,8 @@ def classify_run_failure(claude_result, exit_code: int | None = None, job_result
     if not isinstance(claude_result, dict) or not claude_result:
         return "timeout" if exit_code == 124 else "job" if job_failed else "no_output"
     subtype = str(claude_result.get("subtype") or "")
+    if subtype == "credential_policy":
+        return "policy"
     if subtype == "error_max_budget_usd":
         return "budget"
     if subtype == "error_max_turns":
@@ -282,7 +331,7 @@ def _run_failure(claude_result, exit_code, job_result, c: Classification, secret
     cause = cause or classify_run_failure(claude_result, exit_code, job_result)
     what, next_step = RUN_FAILURES[cause]
     provider = claude_result.get("provider") if isinstance(claude_result, dict) else None
-    if provider == "openai":
+    if provider == "openai" and cause != "policy":
         if cause == "timeout":
             what = "the OpenAI review timed out"
             next_step = "Retry once. If it repeats, split the change."
@@ -880,9 +929,22 @@ def main(argv=None) -> int:
     a.add_argument("--statuses", required=True)
     a.add_argument("--sha", required=True)
     a.add_argument("--context", default=OFFLOAD_CONTEXT)
+    a = sub.add_parser("credential", help="check the review step's credentials against its auth mode")
+    a.add_argument("--provider", required=True)
+    a.add_argument("--auth", required=True)
     args = ap.parse_args(argv)
 
     try:
+        if args.cmd == "credential":
+            # Prints a result the verdict reads like a reviewer's own error,
+            # so a refusal becomes an error status that names its cause.
+            why = credential_policy(args.provider, args.auth, dict(os.environ))
+            if why:
+                print(json.dumps({"provider": args.provider, "subtype": "credential_policy",
+                                  "is_error": True, "result": why}))
+                return 3
+            print(json.dumps({"provider": args.provider, "auth": args.auth, "ok": True}))
+            return 0
         if args.cmd == "classify":
             c = classify(_load(args.files), read_generated_globs(args.generated))
             print(json.dumps(asdict(c)))

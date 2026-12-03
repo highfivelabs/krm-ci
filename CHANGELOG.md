@@ -13,6 +13,16 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Changed
+
+- The review's caller names its auth mode (`auth`, from `HFL_REVIEW_AUTH`):
+  `subscription`, the default, runs only on `CLAUDE_CODE_OAUTH_TOKEN`, and
+  `api-key` only on `ANTHROPIC_API_KEY` or the OpenAI key. Each step gets
+  just that credential, and `gate.py credential` checks it first. A missing
+  subscription token no longer falls back to a paid API key: the review
+  stops with an error status that names the mismatch. `openai` needs
+  `api-key` (HFL-1000).
+
 ## [1.6.0] - 2026-12-02
 
 ### Added
