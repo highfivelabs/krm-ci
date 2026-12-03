@@ -2,3 +2,6 @@ __pycache__/
 
 # Local git worktrees: highfivelabs/workspace rule (HFL-862).
 /.worktrees/
+
+# The Dagger CLI (task dagger:tools).
+/bin/

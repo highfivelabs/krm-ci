@@ -1,0 +1,42 @@
+# Copyright 2026 High Five Labs
+# SPDX-License-Identifier: Apache-2.0
+#
+# `dagger call check`: check.yml's steps (go test, hack/check.sh) in the
+# Dagger module's pinned toolchain, the same call `task dagger:check` makes
+# on a laptop (docs/dagger.md, HFL-1010). check.yml stays the required
+# check; this runs by hand while the two are compared:
+#
+#   gh workflow run dagger.yml -R highfivelabs/krm-ci --ref <branch>
+#
+# Safe for forks: no secrets, a read-only token, and zizmor's offline
+# audits only. Actions are pinned by commit SHA (the tag is in the comment).
+name: dagger
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/hfl-1010-dagger-check]
+
+permissions: {}
+
+concurrency:
+  group: dagger-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: dagger call check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Dagger CLI (dagger.json's engine version)
+        run: |
+          dagger/install-dagger.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: dagger call check
+        run: hack/dagger.sh check
