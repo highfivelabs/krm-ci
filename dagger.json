@@ -1,0 +1,11 @@
+{
+  "name": "ci",
+  "engineVersion": "v0.21.12",
+  "sdk": {
+    "source": "go"
+  },
+  "source": "dagger",
+  "codegen": {
+    "automaticGitignore": false
+  }
+}

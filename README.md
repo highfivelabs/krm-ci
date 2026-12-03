@@ -32,6 +32,7 @@ task krm:sync -- --tag v1.0.0 --check                              # drift only
 ```sh
 task krm:tools   # the pinned, checksummed lint tools
 task check       # tests, a render of every repository, shellcheck, actionlint, zizmor
+task dagger:check  # check.yml's steps in a pinned Dagger toolchain (docs/dagger.md)
 task krm:probe   # the review sandbox against a hostile checkout (calls a model)
 ```
 

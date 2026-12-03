@@ -16,6 +16,16 @@ tasks:
     cmds:
       - hack/check.sh
 
+  "dagger:check":
+    desc: 'check.yml''s steps (go test, hack/check.sh) in the Dagger module''s pinned toolchain (docs/dagger.md): dagger call check, as dagger.yml runs it. check.yml stays the required check.'
+    cmds:
+      - hack/dagger.sh check
+
+  "dagger:tools":
+    desc: The Dagger CLI at dagger.json's engine version into bin/ (dagger/install-dagger.sh)
+    cmds:
+      - dagger/install-dagger.sh "{{.ROOT_DIR}}/bin"
+
   "krm:tools":
     desc: 'The baseline''s lint and security tools (golangci-lint, gitleaks, actionlint, zizmor, govulncheck) at its pins, checksummed, into ~/.local/hfl-krm-tools (ci/krm/tools.sh)'
     cmds:

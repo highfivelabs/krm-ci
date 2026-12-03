@@ -13,6 +13,13 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Added
+
+- A Dagger module (`dagger.json`, `dagger/`) that runs check.yml's steps,
+  `go test ./...` and `hack/check.sh`, in a pinned toolchain:
+  `task dagger:check` locally, `dagger.yml` on GitHub Actions by hand.
+  check.yml stays the required check (docs/dagger.md, HFL-1010).
+
 ## [1.7.0] - 2026-12-03
 
 ### Changed
