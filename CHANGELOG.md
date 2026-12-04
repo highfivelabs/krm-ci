@@ -13,6 +13,15 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Fixed
+
+- A fork's pull request can be reviewed on `pull_request_target`:
+  `actions/checkout` v7.0.1 refuses a fork's head there without
+  `allow-unsafe-pr-checkout`, and only the review's read-only checkout sets
+  it. `ci/krm/workflow_test.py` fails if the
+  review would build, run or source anything from the pull request
+  (HFL-1007).
+
 ### Added
 
 - A Dagger module (`dagger.json`, `dagger/`) that runs check.yml's steps,

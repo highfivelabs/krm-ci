@@ -239,13 +239,17 @@ jobs:
           persist-credentials: false
 
       # The pull request's head, as data. Nothing in it is run, built or
-      # sourced by this job; see the header.
+      # sourced by this job; see the header. actions/checkout refuses a
+      # fork's head under pull_request_target unless told it is only read
+      # (gh.io/securely-using-pull_request_target); workflow_test.py keeps
+      # this the only such checkout and the reviewers read-only (HFL-1007).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 zizmor: ignore[dangerous-triggers]
         with:
           repository: ${{ needs.admit.outputs.head-repo }}
           ref: ${{ needs.admit.outputs.sha }}
           path: pr
           persist-credentials: false
+          allow-unsafe-pr-checkout: true # zizmor: ignore[unsafe-checkout] read only, see workflow_test.py
 
       - name: The change, from the API
         env:
