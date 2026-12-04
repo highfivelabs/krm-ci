@@ -336,13 +336,21 @@ in place on every run.
 - Both triggers (`pull_request_target`, `issue_comment`) run the default
   branch's copy of the workflow. The live gate accepts a review status from
   either, and from no other workflow or event.
+- GitHub blocks `pull_request_target` on public repositories unless an
+  Actions event policy allows it. The organization's policy allows both
+  triggers for `.github/workflows/hfl-review.yml` in the KRM repositories
+  only. A new repository has to be added to it, or its reviews fail at
+  startup and wait for `/review` (HFL-1007).
 
 **It reads the PR; it never runs it.** `pull_request_target` gives this
 workflow the secrets, so it has to be treated as the dangerous part:
 
 - The head is checked out into `pr/` without credentials. `.git`,
   `.claude/` and `.mcp.json` are deleted. Nothing in it is built, run or
-  sourced.
+  sourced. That checkout is the only one with `allow-unsafe-pr-checkout`,
+  which `actions/checkout` needs for a fork's head, and
+  `ci/krm/workflow_test.py` fails if any step in the workflow would run
+  what it checked out.
 - Claude Code runs with `--setting-sources "" --strict-mcp-config
   --tools Read,Grep,Glob --permission-mode dontAsk` and
   `ci/krm/review/settings.json`, plus `--bare` when the auth mode is
