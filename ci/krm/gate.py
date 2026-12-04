@@ -771,6 +771,55 @@ def krm_ci_pins(diff: str) -> list[str]:
     return out
 
 
+# --- First-party Go module bumps (HFL-1045) -----------------------------------
+
+# A bump of a github.com/highfivelabs module (krm-rest-runtime) changes the
+# code that runs with the live credentials, and none of it is in the diff.
+# As with krm-ci pins, the workflow checks each new version against the
+# module's own repository (a tag on main, go.sum's hash in sum.golang.org)
+# and fetches the release's code diff, so the reviewer reads what changed
+# (.hfl-review/modules.json).
+_FIRST_PARTY = r"github\.com/highfivelabs/[A-Za-z0-9._-]+"
+_GOMOD_REQ = re.compile(r"^([+-])\s*(?:require\s+)?(" + _FIRST_PARTY + r")\s+(v[0-9A-Za-z.+-]+)(?:\s|$)")
+_GOSUM_H1 = re.compile(r"^\+(" + _FIRST_PARTY + r") (v[0-9A-Za-z.+-]+) (h1:[A-Za-z0-9+/=]+)$")
+
+
+def module_bumps(diff: str) -> list[dict]:
+    """The first-party modules whose required version a go.mod in the diff
+    changes or adds: {module, file, old, new, h1}, in order, once each. old
+    is "" for a new requirement; h1 is go.sum's added hash for new, or "".
+    """
+    bumps: dict[tuple[str, str], dict] = {}
+    h1: dict[tuple[str, str], str] = {}
+    current = ""
+    for line in (diff or "").splitlines():
+        if line.startswith("diff --git "):
+            current = line.rsplit(" b/", 1)[-1]
+            continue
+        if line.startswith(("+++", "---")):
+            continue
+        base = current.rsplit("/", 1)[-1]
+        if base == "go.sum":
+            m = _GOSUM_H1.match(line)
+            if m:
+                h1[(m.group(1), m.group(2))] = m.group(3)
+            continue
+        if base != "go.mod":
+            continue
+        m = _GOMOD_REQ.match(line)
+        if not m:
+            continue
+        sign, module, version = m.groups()
+        b = bumps.setdefault((current, module), {"module": module, "file": current, "old": "", "new": ""})
+        b["old" if sign == "-" else "new"] = version
+    out = []
+    for b in bumps.values():
+        if b["new"] and b["new"] != b["old"]:
+            b["h1"] = h1.get((b["module"], b["new"]), "")
+            out.append(b)
+    return out
+
+
 # --- govulncheck: what a pull request adds ------------------------------------
 
 def reachable_vulns(stream: str) -> dict[str, str]:
@@ -910,6 +959,8 @@ def main(argv=None) -> int:
     a.add_argument("--state", required=True, choices=REPLY_STATES)
     a = sub.add_parser("pins")
     a.add_argument("--diff", required=True)
+    a = sub.add_parser("modules")
+    a.add_argument("--diff", required=True)
     a = sub.add_parser("redact")
     a.add_argument("--file", required=True)
     a.add_argument("--redact-env", nargs="*", default=[])
@@ -1023,6 +1074,11 @@ def main(argv=None) -> int:
         if args.cmd == "pins":
             with open(args.diff, encoding="utf-8", errors="replace") as fh:
                 print("\n".join(krm_ci_pins(fh.read())))
+            return 0
+        if args.cmd == "modules":
+            with open(args.diff, encoding="utf-8", errors="replace") as fh:
+                for b in module_bumps(fh.read()):
+                    print(json.dumps(b))
             return 0
         if args.cmd == "redact":
             try:

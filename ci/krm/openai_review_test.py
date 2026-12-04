@@ -25,7 +25,7 @@ class Evidence(unittest.TestCase):
         self.files = [{"filename": "main.go", "status": "added", "patch": self.patch,
                        "additions": 1, "deletions": 0}]
         self.write_files()
-        for name in ("classify", "pins", "pr"):
+        for name in ("classify", "pins", "modules", "pr"):
             (self.meta / (name + ".json")).write_text("{}")
         (self.root / "main.go").write_text("package p\n")
         (self.meta / "diff.patch").write_text("diff --git a/main.go b/main.go\n" + self.patch + "\n")

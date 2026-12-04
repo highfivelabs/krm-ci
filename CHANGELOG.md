@@ -15,6 +15,13 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ### Fixed
 
+- The security review no longer fails every bump of a first-party Go module
+  (krm-rest-runtime) as code it can't see (HFL-1045). Before the model runs,
+  the workflow checks each `github.com/highfivelabs/...` version a `go.mod`
+  moves to: the tag exists, its commit is on that repository's `main`, and
+  go.sum's hash matches sum.golang.org. It hands the reviewer the release's
+  own code diff (`.hfl-review/modules.json`), which is reviewed as part of
+  the pull request. A bump that fails any check is still `high`.
 - A fork's pull request can be reviewed on `pull_request_target`:
   `actions/checkout` v7.0.1 refuses a fork's head there without
   `allow-unsafe-pr-checkout`, and only the review's read-only checkout sets
