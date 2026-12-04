@@ -241,3 +241,15 @@ live_cloud = "none"
 live_command = "task live:sandbox:vault && task live:vault"
 sweep = "task live:sandbox:vault:down"
 security_cron = "30 8 * * 2"
+
+# BND-177. Generated from Anthropic's own Terraform provider with the
+# runtime's hand-written kinds' `group:` (krm-rest-runtime#43), which the
+# fleet's sibling_ref predates; it joins the profile's ref when the fleet
+# moves. Live off until a test organization's Admin API key is in Secret
+# Manager (krm-live-anthropic) and tf-infra gives it the GCP live identity.
+[[repo]]
+name = "anthropic-krm-extensions"
+profile = "vendor"
+sibling_ref = "c5a0c9e96c3e3b148b79f8d237788c2f7d2a63d7"
+live = false
+security_cron = "40 8 * * 2"
