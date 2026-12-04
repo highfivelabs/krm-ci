@@ -298,6 +298,43 @@ jobs:
                 tags: [$tags | split("\n")[] | select(startswith($sha + "\t")) | split("\t")[1]]}'
           done < "${RUNNER_TEMP}/pins.txt" | jq -s . > pr/.hfl-review/pins.json
           cat pr/.hfl-review/pins.json
+          # Each github.com/highfivelabs module version the diff moves to,
+          # checked the same way (HFL-1045): its tag on the module's main,
+          # go.sum's hash in the public checksum database, and the release's
+          # code diff, which the reviewer reads in place of the code the bump
+          # brings in. Every value from the diff is matched by gate.py's
+          # patterns before it reaches a URL.
+          python3 -I .hfl-ci/ci/krm/gate.py modules --diff pr/.hfl-review/diff.patch > "${RUNNER_TEMP}/modules.jsonl"
+          while IFS= read -r bump; do
+            module="$(jq -r .module <<<"${bump}")"; old="$(jq -r .old <<<"${bump}")"
+            new="$(jq -r .new <<<"${bump}")"
+            repo="${module#github.com/highfivelabs/}"
+            sha="$(gh api "repos/highfivelabs/${repo}/commits/${new}" --jq .sha 2>/dev/null || true)"
+            tag=false
+            gh api "repos/highfivelabs/${repo}/git/ref/tags/${new}" > /dev/null 2>&1 && tag=true
+            st=unknown
+            if [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
+              st="$(gh api "repos/highfivelabs/${repo}/compare/${sha}...main" --jq .status 2>/dev/null || echo unknown)"
+            fi
+            sum="$(curl -fsS --max-time 20 "https://sum.golang.org/lookup/${module}@${new}" 2>/dev/null |
+              awk -v m="${module}" -v v="${new}" '$1 == m && $2 == v {print $3}' || true)"
+            # A pseudo-version's commit is its last 12 hex digits.
+            from="${old}"
+            if [[ "${old}" =~ -([0-9a-f]{12})$ ]]; then from="${BASH_REMATCH[1]}"; fi
+            : > "${RUNNER_TEMP}/module.diff"
+            if [[ -n "${from}" ]]; then
+              gh api "repos/highfivelabs/${repo}/compare/${from}...${new}" -H "Accept: application/vnd.github.diff" \
+                > "${RUNNER_TEMP}/module.diff" 2>/dev/null || : > "${RUNNER_TEMP}/module.diff"
+            fi
+            size="$(wc -c < "${RUNNER_TEMP}/module.diff")"
+            head -c 150000 "${RUNNER_TEMP}/module.diff" > "${RUNNER_TEMP}/module.cut"
+            jq -n --argjson b "${bump}" --arg sha "${sha}" --arg st "${st}" --argjson tag "${tag}" \
+              --arg sum "${sum}" --argjson size "${size}" --rawfile diff "${RUNNER_TEMP}/module.cut" \
+              '$b + {commit: $sha, tag: $tag, on_main: ($st == "ahead" or $st == "identical"),
+                     sum: $sum, sum_matches: ($b.h1 != "" and $sum == $b.h1),
+                     diff_complete: ($size > 0 and $size <= 150000), diff: $diff}'
+          done < "${RUNNER_TEMP}/modules.jsonl" | jq -s . > pr/.hfl-review/modules.json
+          jq 'map(del(.diff))' pr/.hfl-review/modules.json
           # The generated-file globs come from the base branch, never the
           # pull request: otherwise it could call itself generated and slip
           # past the size limit.

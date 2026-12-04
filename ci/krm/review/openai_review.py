@@ -67,7 +67,7 @@ def context(root, scanner=None):
     if not isinstance(files, list) or not files or len(files) >= 300:
         raise Incomplete("missing or truncated changed-file list")
     evidence = {name: read_file(root, folder + name) for name in
-                ("diff.patch", "pr.json", "classify.json", "pins.json")}
+                ("diff.patch", "pr.json", "classify.json", "pins.json", "modules.json")}
     if not evidence["diff.patch"].startswith("diff --git "):
         raise Incomplete("missing full diff")
     size = sum(len(s.encode()) for s in evidence.values())

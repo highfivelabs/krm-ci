@@ -867,3 +867,46 @@ class Pins(unittest.TestCase):
 
     def test_no_pins(self):
         self.assertEqual(gate.krm_ci_pins(""), [])
+
+
+class Modules(unittest.TestCase):
+    """First-party Go module bumps, for the workflow to verify (HFL-1045)."""
+    # From okta-krm-extensions#28's diff (2026-12-04).
+    DIFF = """diff --git a/go.mod b/go.mod
+--- a/go.mod
++++ b/go.mod
+@@ -4,7 +4,7 @@
+ require (
+-\tgithub.com/highfivelabs/krm-rest-runtime v0.22.0
++\tgithub.com/highfivelabs/krm-rest-runtime v0.23.0
+ \tk8s.io/apimachinery v0.35.0
+diff --git a/go.sum b/go.sum
+--- a/go.sum
++++ b/go.sum
+@@ -100,4 +100,4 @@
+-github.com/highfivelabs/krm-rest-runtime v0.22.0 h1:UtNkZlzTZ3KBJDeNyy6Pkw4yKwycXNk43ZSAeESUBks=
++github.com/highfivelabs/krm-rest-runtime v0.23.0 h1:yK59E0oIpNPfSapX+YZSDNKvuqkLX/hPon/4J1cWWsw=
+ github.com/highfivelabs/krm-rest-runtime v0.23.0/go.mod h1:3luryhixK4MI9T942xSYgBALl7YBuBHWRTLzPoNPqw0=
+"""
+
+    def test_a_bump(self):
+        self.assertEqual(gate.module_bumps(self.DIFF), [{
+            "module": "github.com/highfivelabs/krm-rest-runtime", "file": "go.mod",
+            "old": "v0.22.0", "new": "v0.23.0", "h1": "h1:yK59E0oIpNPfSapX+YZSDNKvuqkLX/hPon/4J1cWWsw="}])
+
+    def test_a_new_requirement_in_a_nested_module(self):
+        d = ("diff --git a/hack/go.mod b/hack/go.mod\n--- a/hack/go.mod\n+++ b/hack/go.mod\n"
+             "+require github.com/highfivelabs/factory v1.0.0 // indirect\n")
+        self.assertEqual(gate.module_bumps(d), [{
+            "module": "github.com/highfivelabs/factory", "file": "hack/go.mod", "old": "", "new": "v1.0.0", "h1": ""}])
+
+    def test_other_modules_and_files_are_not_first_party_bumps(self):
+        d = self.DIFF.replace("highfivelabs/krm-rest-runtime v0.2", "someone/krm-rest-runtime v0.2")
+        self.assertEqual(gate.module_bumps(d), [])
+        readme = "diff --git a/README.md b/README.md\n+github.com/highfivelabs/krm-rest-runtime v9.9.9\n"
+        self.assertEqual(gate.module_bumps(readme), [])
+
+    def test_unchanged_version_is_not_a_bump(self):
+        d = ("diff --git a/go.mod b/go.mod\n-\tgithub.com/highfivelabs/krm-rest-runtime v0.23.0\n"
+             "+\tgithub.com/highfivelabs/krm-rest-runtime v0.23.0 // indirect\n")
+        self.assertEqual(gate.module_bumps(d), [])

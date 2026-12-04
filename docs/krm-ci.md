@@ -380,6 +380,14 @@ workflow the secrets, so it has to be treated as the dangerous part:
   `high`. Checked on confluent-krm-extensions#21's diff: with the real
   `pins.json` it passes, and with `on_main: false` it fails with four high
   findings (HFL-894).
+- First-party Go module bumps (`github.com/highfivelabs/...` in a
+  `go.mod`) are checked the same way: the new version's tag, whether its
+  commit is on that repository's `main`, and go.sum's hash against
+  sum.golang.org. The release's code diff (up to 150 KB) goes into
+  `.hfl-review/modules.json`, and the reviewer reviews it as part of the
+  pull request. Checked on okta-krm-extensions#28 (krm-rest-runtime
+  v0.22.0 to v0.23.0): every check true and a 19.5 KB diff; with a changed
+  go.sum hash, `sum_matches` is false (HFL-1045).
 - The model's outputs are redacted (gate.py's secret patterns plus the
   model credentials' own values) before they leave the job.
 - The job that holds the model credential has no write access to GitHub.
