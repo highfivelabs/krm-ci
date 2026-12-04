@@ -23,6 +23,12 @@ RUNS_CHECKOUT = re.compile(
       | python3?\s+(?!-I\s+(?:"\$\{[wk]\}/|"\$\{gate\}"|\.hfl-ci/))\S  # python only krm-ci's, isolated
     )""")
 
+# Installing the reviewer's own tools, by exact version, outside pr/. Only
+# steps that don't run in the checkout may do this, and only these lines.
+TRUSTED_TOOLING = {
+    'npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${VERSION}"',
+}
+
 # ". file" sources it, but only in command position (not "jq -s . >").
 SOURCES = re.compile(r"(?:^|[;&|(])\s*\.\s+\S")
 
@@ -36,9 +42,19 @@ def steps(text):
     return re.split(r"\n(?=      - )", text)
 
 
-def block(step, key):
-    m = re.search(rf"^\s+{key}: \|\n((?:\s{{10,}}.*\n?|\n)*)", step, re.M)
-    return m.group(1) if m else ""
+def run_lines(step):
+    """Every command line of the step's run, whatever its YAML form."""
+    lines = []
+    for m in re.finditer(r"^(\s+)(?:- )?run:[ \t]*(.*)$", step, re.M):
+        indent, value = len(m.group(1)), m.group(2).split(" #", 1)[0].strip()
+        if value in ("|", "|-", "|+"):
+            body = re.match(r"((?:[ \t]*\n|\s{%d,}.*\n?)*)" % (indent + 1), step[m.end() + 1:])
+            lines += body.group(1).splitlines()
+        elif value and value[0] not in ">\"'":
+            lines.append(value)
+        else:
+            raise AssertionError(f"run: {value!r} can't be checked; use a | block or one plain line")
+    return lines
 
 
 class ReviewReadsThePullRequestOnly(unittest.TestCase):
@@ -58,13 +74,29 @@ class ReviewReadsThePullRequestOnly(unittest.TestCase):
     def test_steps_in_the_checkout_run_nothing_from_it(self):
         inside = [s for s in self.steps if re.search(r"^\s+working-directory: pr$", s, re.M)]
         self.assertGreaterEqual(len(inside), 2)
+        checked = 0
         for step in self.steps:
-            for line in block(step, "run").splitlines():
+            checked += len(re.findall(r"^\s+(?:- )?run:", step, re.M))
+            in_checkout = re.search(r"^\s+working-directory: pr", step, re.M)
+            for line in run_lines(step):
+                if not in_checkout and line.strip() in TRUSTED_TOOLING:
+                    continue
                 # Single-quoted text (jq programs, messages) is not a command.
                 code = re.sub(r"'[^']*'", "''", line.split(" #", 1)[0]).strip()
                 if code.startswith("#"):
                     continue
                 self.assertIsNone(runs_checkout(code), code)
+        # Every run in the file was read, so none slips past in another form.
+        self.assertEqual(checked, len(re.findall(r"^\s+(?:- )?run:", self.text, re.M)))
+        self.assertGreater(checked, 10)
+
+    def test_every_run_form_is_read_or_refused(self):
+        self.assertEqual(run_lines("      - run: make test\n"), ["make test"])
+        self.assertEqual(run_lines("        run: |\n          set -e\n\n          ./x.sh\n        env:\n"),
+                         ["          set -e", "", "          ./x.sh"])
+        for form in ["run: >\n          ./x.sh\n", "run: './x.sh'\n", 'run: "./x.sh"\n', "run: >-\n  x\n"]:
+            with self.assertRaises(AssertionError):
+                run_lines("        " + form)
 
     def test_named_programs_are_krm_cis(self):
         # ${gate} above is allowed only because it is always krm-ci's gate.
