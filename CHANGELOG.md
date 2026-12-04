@@ -13,6 +13,8 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-04
+
 ### Fixed
 
 - The security review no longer fails every bump of a first-party Go module
