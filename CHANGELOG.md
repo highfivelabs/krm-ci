@@ -13,6 +13,13 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Fixed
+
+- `task dagger:check` builds again (HFL-1071). The Dagger module's
+  OpenTelemetry pins go back to v1.43.0: the Dagger Go SDK at engine v0.21.12
+  rewrites `otel/log` to v0.16.0, which can't build with otel v1.47.0 (an
+  import cycle). Nothing a caller uses changes.
+
 ## [1.8.0] - 2026-12-04
 
 ### Fixed
