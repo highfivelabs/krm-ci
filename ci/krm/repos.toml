@@ -286,3 +286,13 @@ profile = "vendor"
 sibling_ref = "02797f0ddd9607533d75ebdf5bd6a440d576f7cd"
 live = false
 security_cron = "20 9 * * 2"
+
+# BND-170: DigitalOcean, a launch provider with no operator, generated from
+# its OpenAPI spec. Live off until a test account's token is in Secret
+# Manager.
+[[repo]]
+name = "digitalocean-krm-extensions"
+profile = "vendor"
+sibling_ref = "02797f0ddd9607533d75ebdf5bd6a440d576f7cd"
+live = false
+security_cron = "30 9 * * 2"
