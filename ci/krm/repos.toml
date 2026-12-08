@@ -243,15 +243,17 @@ sweep = "task live:sandbox:vault:down"
 security_cron = "30 8 * * 2"
 
 # BND-177. Generated from Anthropic's own Terraform provider with the
-# runtime's hand-written kinds' `group:` (krm-rest-runtime#43) and, since
-# BND-178, `protect` and `read.goneIf` (krm-rest-runtime#45), which the
-# fleet's sibling_ref predates; it joins the profile's ref when the fleet
-# moves. Live off until a test organization's Admin API key is in Secret
-# Manager (krm-live-anthropic) and tf-infra gives it the GCP live identity.
+# runtime's hand-written kinds' `group:` (krm-rest-runtime#43), since
+# BND-178 `protect` and `read.goneIf` (krm-rest-runtime#45), and since
+# BND-220 v0.26.0's dotted fieldRefs keys and nested-ID CEL rules, which
+# the fleet's sibling_ref predates; it joins the profile's ref when the
+# fleet moves. Live off until a test organization's Admin API key is in
+# Secret Manager (krm-live-anthropic) and tf-infra gives it the GCP live
+# identity.
 [[repo]]
 name = "anthropic-krm-extensions"
 profile = "vendor"
-sibling_ref = "02797f0ddd9607533d75ebdf5bd6a440d576f7cd"
+sibling_ref = "39c0d65974b246d945c9439e728597c69db7efca"
 live = false
 security_cron = "40 8 * * 2"
 
