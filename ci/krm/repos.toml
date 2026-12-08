@@ -293,8 +293,8 @@ security_cron = "20 9 * * 2"
 [[repo]]
 name = "digitalocean-krm-extensions"
 profile = "vendor"
-# krm-rest-runtime v0.24.0: krmgen's overrides.actions (droplet and volume
-# actions).
-sibling_ref = "6c8055a53243d52dbd213e3d37926c3c66c50988"
+# krm-rest-runtime v0.27.0: assoc `link` kinds (BND-233), `settle` and
+# overrides.variants (BND-236), on top of v0.24.0's actions.
+sibling_ref = "99160bc5a79f0f3bee6a2df6658accac661c15f6"
 live = false
 security_cron = "30 9 * * 2"
