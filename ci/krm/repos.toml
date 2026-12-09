@@ -290,12 +290,11 @@ live = false
 security_cron = "20 9 * * 2"
 
 # BND-170: DigitalOcean, a launch provider with no operator, generated from
-# its OpenAPI spec. Live off until a test account's token is in Secret
-# Manager.
+# its OpenAPI spec. Live on against a dedicated test account (HFL-1141):
+# the profile's `live = true`, reading krm-live-digitalocean.
 [[repo]]
 name = "digitalocean-krm-extensions"
 profile = "vendor"
 # krm-rest-runtime with the calls a single write cannot make (HFL-1140).
 sibling_ref = "a611674d1ccb4a08becb6b5fd98f866ac7690831"
-live = false
 security_cron = "30 9 * * 2"
