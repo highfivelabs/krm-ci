@@ -264,21 +264,21 @@ security_cron = "40 8 * * 2"
 [[repo]]
 name = "openai-krm-extensions"
 profile = "vendor"
-sibling_ref = "a611674d1ccb4a08becb6b5fd98f866ac7690831"
+sibling_ref = "3a93b8e299894b861a7c4afd0b1acefce406a728"
 live = false
 security_cron = "50 8 * * 2"
 
 [[repo]]
 name = "openrouter-krm-extensions"
 profile = "vendor"
-sibling_ref = "a611674d1ccb4a08becb6b5fd98f866ac7690831"
+sibling_ref = "3a93b8e299894b861a7c4afd0b1acefce406a728"
 live = false
 security_cron = "0 9 * * 2"
 
 [[repo]]
 name = "portkey-krm-extensions"
 profile = "vendor"
-sibling_ref = "a611674d1ccb4a08becb6b5fd98f866ac7690831"
+sibling_ref = "3a93b8e299894b861a7c4afd0b1acefce406a728"
 live = false
 security_cron = "10 9 * * 2"
 
@@ -296,5 +296,5 @@ security_cron = "20 9 * * 2"
 name = "digitalocean-krm-extensions"
 profile = "vendor"
 # krm-rest-runtime with the calls a single write cannot make (HFL-1140).
-sibling_ref = "a611674d1ccb4a08becb6b5fd98f866ac7690831"
+sibling_ref = "3a93b8e299894b861a7c4afd0b1acefce406a728"
 security_cron = "30 9 * * 2"
