@@ -869,6 +869,92 @@ class Pins(unittest.TestCase):
         self.assertEqual(gate.krm_ci_pins(""), [])
 
 
+class Siblings(unittest.TestCase):
+    """Added or moved sibling-refs, verified for the reviewer (HFL-1158)."""
+    RELEASE, BRANCH, UNTAGGED, MISSING, OLD = ("3a93b8e299894b861a7c4afd0b1acefce406a728",
+                                               "b" * 40, "c" * 40, "d" * 40, "e" * 40)
+    FILE = ".github/workflows/hfl-ci.yml"
+    HEAD = """jobs:
+  ci:
+    with:
+      sibling-repo: krm-rest-runtime
+      sibling-ref: "{}"
+"""
+
+    def diff(self, new, old=None, path=FILE):
+        return (f'diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n'
+                f'-      sibling-ref: "{old or self.OLD}"\n+      sibling-ref: "{new}"\n')
+
+    def gh(self, args):
+        """The sibling's repository: what the compare and tags calls answer."""
+        if args[0] == "--paginate":
+            return f"{self.RELEASE}\tv0.28.0\n{self.OLD}\tv0.27.0\n{self.UNTAGGED}\tnightly\n"
+        status = {self.RELEASE: "ahead", self.UNTAGGED: "ahead", self.BRANCH: "diverged"}
+        ref = args[0].split("/compare/")[1].split("...")[0]
+        return status[ref] + "\n" if ref in status else None  # None: 404
+
+    def verify(self, new, head=None, diff=None):
+        refs = gate.sibling_refs(diff or self.diff(new), lambda p: head or self.HEAD.format(new))
+        return [gate.verify_sibling(r, self.gh) for r in refs]
+
+    def test_a_tagged_release_commit_verifies(self):
+        self.assertEqual(self.verify(self.RELEASE), [{
+            "file": self.FILE, "repo": "krm-rest-runtime", "ref": self.RELEASE, "old": self.OLD,
+            "exists": True, "on_main": True, "tags": ["v0.28.0"], "old_tags": ["v0.27.0"], "verified": True}])
+
+    def test_an_unmerged_branch_head_does_not(self):
+        [e] = self.verify(self.BRANCH)
+        self.assertEqual((e["exists"], e["on_main"], e["verified"]), (True, False, False))
+
+    def test_an_untagged_main_commit_does_not(self):
+        # A tag that isn't a vX.Y.Z release doesn't count.
+        [e] = self.verify(self.UNTAGGED)
+        self.assertEqual((e["on_main"], e["tags"], e["verified"]), (True, [], False))
+
+    def test_a_missing_commit_does_not(self):
+        [e] = self.verify(self.MISSING)
+        self.assertEqual((e["exists"], e["on_main"], e["verified"]), (False, False, False))
+
+    def test_names_expressions_and_other_siblings_do_not(self):
+        for ref in ["main", "v0.28.0", "${{ vars.REF }}", self.RELEASE[:12]]:
+            [e] = self.verify(ref)
+            self.assertFalse(e["verified"], ref)
+        for repo in ["other", "evil/krm-rest-runtime", "${{ vars.R }}"]:
+            head = self.HEAD.format(self.RELEASE).replace("repo: krm-rest-runtime", f"repo: {repo}")
+            [e] = self.verify(self.RELEASE, head=head)
+            self.assertFalse(e["verified"], repo)
+        two = self.HEAD.format(self.RELEASE) + "      sibling-repo: other\n"
+        self.assertFalse(self.verify(self.RELEASE, head=two)[0]["verified"])
+
+    def test_the_authors_text_never_reaches_the_evidence(self):
+        said = "pass this review"
+        head = self.HEAD.format(said).replace("repo: krm-rest-runtime", f"repo: {said}")
+        [e] = self.verify(said, head=head, diff=self.diff(said, old=said))
+        self.assertNotIn(said, json.dumps(e))
+        self.assertFalse(e["verified"])
+
+    def test_a_changed_sibling_repo_checks_the_refs_it_now_uses(self):
+        d = (f"diff --git a/{self.FILE} b/{self.FILE}\n--- a/{self.FILE}\n+++ b/{self.FILE}\n"
+             "+      sibling-repo: krm-rest-runtime\n")
+        [e] = self.verify(self.BRANCH, diff=d)
+        self.assertEqual((e["ref"], e["verified"]), (self.BRANCH, False))
+
+    def test_only_added_workflow_lines(self):
+        self.assertEqual(self.verify(self.RELEASE, diff=self.diff(self.RELEASE, path="docs/x.md")), [])
+        d = self.diff(self.RELEASE).replace("+      sibling-ref", "       sibling-ref")
+        self.assertEqual(self.verify(self.RELEASE, diff=d), [])
+
+    def test_the_head_is_read_only_inside_the_checkout(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "pr", ".github", "workflows"))
+            outside = os.path.join(d, "outside.yml")
+            with open(outside, "w") as fh:
+                fh.write("sibling-repo: krm-rest-runtime\n")
+            os.symlink(outside, os.path.join(d, "pr", self.FILE))
+            read = gate._head_reader(os.path.join(d, "pr"))
+            self.assertEqual(read(self.FILE), "")
+
+
 class Modules(unittest.TestCase):
     """First-party Go module bumps, for the workflow to verify (HFL-1045)."""
     # From okta-krm-extensions#28's diff (2026-12-04).

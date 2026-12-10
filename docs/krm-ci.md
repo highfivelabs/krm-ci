@@ -388,6 +388,14 @@ workflow the secrets, so it has to be treated as the dangerous part:
   pull request. Checked on okta-krm-extensions#28 (krm-rest-runtime
   v0.22.0 to v0.23.0): every check true and a 19.5 KB diff; with a changed
   go.sum hash, `sum_matches` is false (HFL-1045).
+- Each `sibling-ref` a workflow adds or moves (the krm-rest-runtime commit
+  CI checks out and runs) is checked against the sibling repository:
+  `gate.py siblings` writes `.hfl-review/siblings.json`. It is verified only
+  when the commit is on the sibling's `main` and is the commit of a release
+  tag (`vX.Y.Z`), which the entry names. A branch head, an untagged commit,
+  a name instead of a SHA and a sibling not in `gate.SIBLINGS` are `high`.
+  The sibling's code diff is not added to the review: a verified release is
+  trusted as a krm-ci release is (HFL-1158).
 - The model's outputs are redacted (gate.py's secret patterns plus the
   model credentials' own values) before they leave the job.
 - The job that holds the model credential has no write access to GitHub.
