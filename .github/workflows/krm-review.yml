@@ -335,6 +335,13 @@ jobs:
                      diff_complete: ($size > 0 and $size <= 150000), diff: $diff}'
           done < "${RUNNER_TEMP}/modules.jsonl" | jq -s . > pr/.hfl-review/modules.json
           jq 'map(del(.diff))' pr/.hfl-review/modules.json
+          # Each sibling-ref the diff adds or moves (the commit of
+          # sibling-repo that CI checks out and runs), checked against the
+          # sibling's main and release tags (HFL-1158). The head's workflow
+          # file is only read. The reviewer reads siblings.json.
+          python3 -I .hfl-ci/ci/krm/gate.py siblings --diff pr/.hfl-review/diff.patch --root pr \
+            > pr/.hfl-review/siblings.json
+          cat pr/.hfl-review/siblings.json
           # The generated-file globs come from the base branch, never the
           # pull request: otherwise it could call itself generated and slip
           # past the size limit.

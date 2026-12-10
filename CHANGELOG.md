@@ -13,6 +13,19 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-09
+
+### Changed
+
+- The security review trusts a moved `sibling-ref` that the workflow
+  verifies (HFL-1158). Before the model runs, `gate.py siblings` checks each
+  `sibling-ref` a pull request adds or moves against the sibling repository:
+  the commit is on its `main` and is the commit of a release tag, which
+  `.hfl-review/siblings.json` names. The reviewer takes that as a release,
+  not a finding, and does not read the sibling's code. Every other added or
+  moved `sibling-ref` stays `high`. Before this, a runtime bump could fail
+  the review even when the ref was exactly the release tag.
+
 ### Fixed
 
 - `task dagger:check` builds again (HFL-1071). The Dagger module's

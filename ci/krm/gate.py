@@ -14,6 +14,7 @@ tree, so a pull request cannot change the rules it is judged by.
                     [--allowed-roles admin,maintain] [--max-kinds N]
   gate.py admit     --event-name NAME --event FILE --pr FILE [--role ROLE] [--auto OWNER,MEMBER]
   gate.py redact    --file FILE [--redact-env NAME...]   (in place)
+  gate.py siblings  --diff FILE --root HEAD_CHECKOUT      -> JSON (calls gh api)
   gate.py vulns     --base FILE --head FILE    (govulncheck -format json)
   gate.py comment   --sha SHA --verdict FILE --classify FILE
                     [--first-pass FILE] [--run-url URL]   -> Markdown
@@ -29,6 +30,7 @@ import fnmatch
 import json
 import os
 import re
+import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 
@@ -820,6 +822,118 @@ def module_bumps(diff: str) -> list[dict]:
     return out
 
 
+# --- Sibling checkouts a pull request adds or moves (HFL-1158) ----------------
+
+# CI checks out `sibling-ref` of `sibling-repo` beside the repository and runs
+# it (the generator, the build and the live tests), and none of it is in the
+# diff. As with krm-ci pins, the workflow checks each added or moved ref
+# against the sibling's own repository and hands the reviewer the result
+# (.hfl-review/siblings.json). A ref is verified only when the sibling is one
+# of SIBLINGS and the commit is on its main and is a release tag's commit.
+SIBLINGS = ("krm-rest-runtime",)
+_WORKFLOW_FILE = re.compile(r"^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$")
+_SIBLING_LINE = re.compile(r"^\s*(sibling-ref|sibling-repo):\s*(.*?)\s*$")
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+_RELEASE_TAG = re.compile(r"^v\d+\.\d+\.\d+$")
+
+
+def _scalar(value: str) -> str:
+    value = re.sub(r"(^|\s)#.*$", "", value).strip()
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return value
+
+
+def sibling_refs(diff: str, read_head) -> list[dict]:
+    """{file, repo, ref, old} for each sibling-ref a workflow in the diff adds
+    or moves. A file whose sibling-repo line changes reports every ref it
+    has at the head, since each now checks out something else. repo is the
+    file's one sibling-repo at the head, or "". read_head(path) returns the
+    head file's text, as data. old is the one ref the diff removes, or "".
+    """
+    files: dict[str, dict] = {}
+    current = None
+    for line in (diff or "").splitlines():
+        if line.startswith("diff --git "):
+            path = line.rsplit(" b/", 1)[-1]
+            current = None
+            if _WORKFLOW_FILE.match(path):
+                current = files.setdefault(path, {"+": [], "-": [], "repo": False})
+            continue
+        if current is None or line[:1] not in ("+", "-") or line.startswith(("+++", "---")):
+            continue
+        m = _SIBLING_LINE.match(line[1:])
+        if not m:
+            continue
+        if m.group(1) == "sibling-ref":
+            current[line[0]].append(_scalar(m.group(2)))
+        elif line[0] == "+":
+            current["repo"] = True
+    out = []
+    for path, f in files.items():
+        if not f["+"] and not f["repo"]:
+            continue
+        head = {"sibling-ref": [], "sibling-repo": []}
+        for line in (read_head(path) or "").splitlines():
+            m = _SIBLING_LINE.match(line)
+            if m:
+                head[m.group(1)].append(_scalar(m.group(2)))
+        repos = set(head["sibling-repo"])
+        repo = repos.pop() if len(repos) == 1 else ""
+        old = f["-"][0] if len(set(f["-"])) == 1 else ""
+        refs = f["+"] + (head["sibling-ref"] if f["repo"] else [])
+        for ref in dict.fromkeys(refs):
+            out.append({"file": path, "repo": repo, "ref": ref, "old": old})
+    return out
+
+
+def verify_sibling(entry: dict, gh) -> dict:
+    """entry from sibling_refs, with what the sibling's repository says:
+    exists, on_main, tags (release tags at that commit), old_tags and
+    verified. gh(args) returns `gh api ARGS` output, or None when it fails;
+    anything that can't be read leaves the ref unverified.
+    """
+    repo, ref, old = entry["repo"], entry["ref"], entry["old"]
+    # The reviewer trusts this file, so none of the author's free text goes in
+    # it: a value that isn't a SHA or a known sibling is named, not quoted.
+    out = dict(entry, repo=repo if repo in SIBLINGS else "(not a known sibling)",
+               ref=ref if _SHA.match(ref) else "(not a full commit SHA)",
+               old=old if _SHA.match(old) else "",
+               exists=False, on_main=False, tags=[], old_tags=[], verified=False)
+    if repo not in SIBLINGS or not _SHA.match(ref):
+        return out
+    name = f"repos/highfivelabs/{repo}"
+    status = (gh([f"{name}/compare/{ref}...main", "--jq", ".status"]) or "").strip()
+    out["exists"] = status in ("ahead", "identical", "behind", "diverged")
+    # "ahead": main is ahead of ref, so ref is in main's history.
+    out["on_main"] = status in ("ahead", "identical")
+    listed = gh(["--paginate", f"{name}/tags", "--jq", ".[] | [.commit.sha, .name] | @tsv"]) or ""
+    tags = [line.split("\t", 1) for line in listed.splitlines() if "\t" in line]
+    out["tags"] = [t for sha, t in tags if sha == ref and _RELEASE_TAG.match(t)]
+    out["old_tags"] = [t for sha, t in tags if sha == old and _RELEASE_TAG.match(t)]
+    out["verified"] = bool(out["on_main"] and out["tags"])
+    return out
+
+
+def _gh_api(args: list[str]) -> str | None:
+    try:
+        r = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def _head_reader(root: str):
+    def read(path: str) -> str:
+        full = os.path.join(root, path)
+        # The head is data: a regular file inside the checkout, or nothing.
+        if os.path.realpath(full) != os.path.join(os.path.realpath(root), path) or not os.path.isfile(full):
+            return ""
+        with open(full, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    return read
+
+
 # --- govulncheck: what a pull request adds ------------------------------------
 
 def reachable_vulns(stream: str) -> dict[str, str]:
@@ -961,6 +1075,9 @@ def main(argv=None) -> int:
     a.add_argument("--diff", required=True)
     a = sub.add_parser("modules")
     a.add_argument("--diff", required=True)
+    a = sub.add_parser("siblings")
+    a.add_argument("--diff", required=True)
+    a.add_argument("--root", required=True)
     a = sub.add_parser("redact")
     a.add_argument("--file", required=True)
     a.add_argument("--redact-env", nargs="*", default=[])
@@ -1079,6 +1196,11 @@ def main(argv=None) -> int:
             with open(args.diff, encoding="utf-8", errors="replace") as fh:
                 for b in module_bumps(fh.read()):
                     print(json.dumps(b))
+            return 0
+        if args.cmd == "siblings":
+            with open(args.diff, encoding="utf-8", errors="replace") as fh:
+                refs = sibling_refs(fh.read(), _head_reader(args.root))
+            print(json.dumps([verify_sibling(r, _gh_api) for r in refs], indent=2))
             return 0
         if args.cmd == "redact":
             try:
