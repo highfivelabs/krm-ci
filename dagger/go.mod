@@ -1,6 +1,6 @@
 module dagger/ci
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Khan/genqlient v0.8.1
