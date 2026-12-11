@@ -298,3 +298,24 @@ profile = "vendor"
 # krm-rest-runtime with the calls a single write cannot make (HFL-1140).
 sibling_ref = "3a93b8e299894b861a7c4afd0b1acefce406a728"
 security_cron = "30 9 * * 2"
+
+# HFL-1148: Hetzner Cloud, generated from its OpenAPI spec. Live off until a
+# test account's token is in Secret Manager.
+[[repo]]
+name = "hetzner-krm-extensions"
+profile = "vendor"
+# krm-rest-runtime v0.31.0: generated files take facts only from the spec
+# (HFL-1167).
+sibling_ref = "3b1e611249885226c514de629c9ad73b83e658b8"
+live = false
+security_cron = "40 9 * * 2"
+
+# HFL-1149: Scaleway, generated from its per-product OpenAPI specs. Live off
+# until a test account's key is in Secret Manager.
+[[repo]]
+name = "scaleway-krm-extensions"
+profile = "vendor"
+# krm-rest-runtime v0.31.0, as hetzner-krm-extensions.
+sibling_ref = "3b1e611249885226c514de629c9ad73b83e658b8"
+live = false
+security_cron = "50 9 * * 2"
