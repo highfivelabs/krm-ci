@@ -155,6 +155,26 @@ class Sync(unittest.TestCase):
         text = sync.outputs(self.repos[0], REF, "v1.2.3")[".github/workflows/hfl-ci.yml"]
         self.assertIn(f"@{REF} # v1.2.3", text)
 
+    def test_security_caller_codeql_settings(self):
+        names = {r["name"]: r for r in self.repos}
+        aso = sync.outputs(names["aso-extensions"], REF, "v1.9.0")[".github/workflows/hfl-security.yml"]
+        self.assertIn('cron: "40 9 * * 1"\n', aso)
+        self.assertIn(f"uses: highfivelabs/krm-ci/.github/workflows/krm-security.yml@{REF} # v1.9.0\n", aso)
+        self.assertIn(f"ci-ref: {REF}\n", aso)
+        self.assertIn('setup-command: "task upstream"\n', aso)
+        self.assertIn('govulncheck-packages: "./cmd/manager"\n', aso)
+        self.assertIn('codeql-build: "hack/ci/codeql-build.sh"\n', aso)
+        self.assertIn('codeql-outside: "third_party apis/arm/*/v*"\n', aso)
+        self.assertIn("free-disk: true\n", aso)
+
+        ack = sync.outputs(names["ack-extensions"], REF)[".github/workflows/hfl-security.yml"]
+        self.assertIn('codeql-build: "go build ./..."\n', ack)
+        self.assertIn('codeql-outside: "third_party"\n', ack)
+
+        cce = sync.outputs(names["config-connector-extensions"], REF)[".github/workflows/hfl-security.yml"]
+        self.assertIn('codeql-build: "go build $(go list -f \'{{if .GoFiles}}{{.ImportPath}}{{end}}\' ./... | grep -v /cmd/fakecloud$)"\n', cce)
+        self.assertIn('codeql-outside: "third_party"\n', cce)
+
 
 if __name__ == "__main__":
     unittest.main()

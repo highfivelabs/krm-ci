@@ -602,7 +602,7 @@ Per repository:
 
 | Repository | CodeQL analyzes | Not analyzed (types only) |
 | --- | --- | --- |
-| aso-extensions | `cmd`, `pkg`, `apis` outside `apis/arm/*/v*` (the hand-written customizations and kinds), `hack`, `test`, `generator` | the generated ARM API types, `apis/arm/<group>/<version>` (192 of the repository's 196 MB of Go); the upstream checkout, `third_party/` |
+| aso-extensions | root-module packages with hand-written Go files (`hack/ci/codeql-build.sh`: `cmd`, `pkg`, `apis` outside `apis/arm/*/v*` and generated-only `customizations`, `hack`, `test`, `generator`) | the generated ARM API types, `apis/arm/<group>/<version>` (192 of the repository's 196 MB of Go); generated `pkg/controllers/arm_resources_gen.go` (stubbed during the build) and generated-only `apis/arm/*/customizations` packages; the upstream checkout, `third_party/` |
 | config-connector-extensions | the module, except `cmd/fakecloud` | `third_party/` (Config Connector, its mockgcp and its Terraform provider); `cmd/fakecloud`, a test harness that runs Config Connector's own manager against mockgcp and alone loads its Terraform provider (3,155 packages). No release ships it: the release builds the operator and manager images only, without `-tags fakecloud` |
 | ack-extensions | the module | `third_party/` (ACK's code generator and controllers) |
 
