@@ -162,6 +162,12 @@ name = "aso-extensions"
 profile = "operator"
 licenses_packages = "./cmd/manager"
 live_cloud = "azure"
+# hack/ci/codeql-build.sh builds only root-module packages with hand-written
+# Go files, stubbing generated pkg/controllers/arm_resources_gen.go and
+# building each hand-written apis/arm/*/customizations package separately so
+# CodeQL never loads all generated ARM modules at once (HFL-913,
+# aso-extensions#176).
+codeql_build = "hack/ci/codeql-build.sh"
 # The generated API types (192 of the repository's 196 MB of Go) go
 # outside too, each version a module of its own; the hand-written
 # customizations beside them stay in (HFL-913).
