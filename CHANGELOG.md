@@ -13,6 +13,16 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Changed
+
+- A team-rules sync pull request passes `hfl/security-review` without a
+  model review when it rewrites nothing but the generated `HFL-WORKSPACE`
+  block in the root `AGENTS.md`/`CLAUDE.md` (HFL-1408). The block was
+  reviewed when its workspace pull request merged. It must be opened and
+  pushed by the `highfivelabs-factory[bot]` App on `hfl/workspace-agent-rules`,
+  with every commit the App's; anything else is reviewed as before. A live
+  run still can't use this status: it carries no `hfl-review-verdict`.
+
 ## [1.9.0] - 2026-12-09
 
 ### Changed

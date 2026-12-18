@@ -1,0 +1,17 @@
+{
+  "groups": [],
+  "nodes": [
+    { "id": "ev", "x": 0, "y": 45, "w": 160, "h": 70, "label": "PR event\n(admit job)", "color": "blue" },
+    { "id": "who", "x": 220, "y": 10, "w": 260, "h": 140, "label": "The App wrote it?\nauthor, sender, commits,\nsync branch", "color": "yellow", "shape": "diamond" },
+    { "id": "what", "x": 560, "y": 10, "w": 310, "h": 140, "label": "Only the block?\nroot AGENTS.md / CLAUDE.md,\nlines inside markers", "color": "yellow", "shape": "diamond" },
+    { "id": "ok", "x": 950, "y": 45, "w": 200, "h": 70, "label": "success: reviewed\nin workspace", "color": "green" },
+    { "id": "old", "x": 585, "y": 250, "w": 260, "h": 70, "label": "Today's path:\nmodel review or /review", "color": "orange" }
+  ],
+  "arrows": [
+    { "from": "ev", "to": "who" },
+    { "from": "who", "to": "what", "label": "yes" },
+    { "from": "what", "to": "ok", "label": "yes" },
+    { "from": "what", "to": "old", "label": "no" },
+    { "from": "who", "to": "old", "label": "no" }
+  ]
+}
