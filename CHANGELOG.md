@@ -13,6 +13,18 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Added
+
+- osv-scanner 2.7.1 (`ci/krm/tools.sh`) and a lint step in `krm-ci.yml`
+  that fails a pull request on a known-vulnerable package it adds to a
+  lockfile of another ecosystem (npm, pip, Cargo...), judged against its
+  merge base by `gate.py osv`; on main it only reports. Go modules stay
+  govulncheck's. A repository without such a lockfile passes (HFL-1411).
+- `taskfiles/vuln.yml`: `vuln:go` (govulncheck) and `vuln:lockfiles`
+  (osv-scanner), the same two scans for a repository's own `task check`,
+  failing only on what is new against the merge base with `origin/main`
+  (HFL-1411).
+
 ### Changed
 
 - A team-rules sync pull request passes `hfl/security-review` without a

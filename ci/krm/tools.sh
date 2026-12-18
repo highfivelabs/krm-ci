@@ -11,7 +11,8 @@
 #   ci/krm/tools.sh --dir         print the directory (KRM_TOOLS)
 #
 # Tools: golangci-lint, gitleaks, actionlint, zizmor (release binaries) and
-# govulncheck (go install; the Go checksum database verifies the module).
+# govulncheck (go install; the Go checksum database verifies the module), and
+# osv-scanner (a bare release binary, checked like the archives; HFL-1411).
 # Linux and macOS, amd64 and arm64. A version bump changes the version
 # and all four checksums together; take them from the release's own
 # checksums file (zizmor publishes none: sha256sum the archives).
@@ -24,6 +25,7 @@ GITLEAKS_VERSION=8.30.1
 ACTIONLINT_VERSION=1.7.12
 ZIZMOR_VERSION=1.33.1
 GOVULNCHECK_VERSION=v1.10.0
+OSV_SCANNER_VERSION=2.7.1
 
 # want NAME_OS_ARCH: the archive's SHA-256 (bash 3.2 has no associative arrays).
 want() {
@@ -44,6 +46,10 @@ want() {
     zizmor_linux_arm64) echo aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35 ;;
     zizmor_darwin_amd64) echo 8b609d38243c6dd6ddd29bf93d02d886eb507383fe4735b1cde73e66e4de4f29 ;;
     zizmor_darwin_arm64) echo 68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011 ;;
+    osv-scanner_linux_amd64) echo fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8 ;;
+    osv-scanner_linux_arm64) echo 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81 ;;
+    osv-scanner_darwin_amd64) echo b8420d5485ba792626315f1bf9a5a2046e971d38eea75bf9090c38852dbc3b1b ;;
+    osv-scanner_darwin_arm64) echo b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3 ;;
     *) echo "tools: no checksum for $1" >&2; return 1 ;;
   esac
 }
@@ -55,6 +61,7 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -
 
 # fetch NAME VERSION URL MEMBER: download URL, check it, put MEMBER (the
 # path of the binary inside the archive) at $DIR/NAME, and record VERSION.
+# MEMBER "-": URL is the binary itself, not an archive.
 fetch() {
   local name="$1" version="$2" url="$3" member="$4"
   local stamp="$DIR/.$name.version"
@@ -72,8 +79,12 @@ fetch() {
     echo "tools: $name $version: checksum $got, want $want; refusing it" >&2
     exit 1
   fi
-  tar -xzf "$tmp/a.tgz" -C "$tmp" "$member"
-  install -m 0755 "$tmp/$member" "$DIR/$name"
+  if [[ "$member" == - ]]; then
+    install -m 0755 "$tmp/a.tgz" "$DIR/$name"
+  else
+    tar -xzf "$tmp/a.tgz" -C "$tmp" "$member"
+    install -m 0755 "$tmp/$member" "$DIR/$name"
+  fi
   echo "$version" >"$stamp"
   echo "tools: $name $version"
 }
@@ -118,12 +129,19 @@ govulncheck() {
   echo "tools: govulncheck $want"
 }
 
-ALL=(golangci-lint gitleaks actionlint zizmor govulncheck)
+# osv-scanner: the lockfiles of other ecosystems (npm, pip, Cargo...);
+# Go modules stay govulncheck's, which knows what the code calls.
+osv-scanner() {
+  fetch osv-scanner "$OSV_SCANNER_VERSION" \
+    "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_${OS}_${ARCH}" -
+}
+
+ALL=(golangci-lint gitleaks actionlint zizmor govulncheck osv-scanner)
 
 case "${1:-}" in
   --dir) echo "$DIR"; exit 0 ;;
   --pins)
-    echo "golangci-lint-${GOLANGCI_LINT_VERSION}_gitleaks-${GITLEAKS_VERSION}_actionlint-${ACTIONLINT_VERSION}_zizmor-${ZIZMOR_VERSION}_govulncheck-${GOVULNCHECK_VERSION}"
+    echo "golangci-lint-${GOLANGCI_LINT_VERSION}_gitleaks-${GITLEAKS_VERSION}_actionlint-${ACTIONLINT_VERSION}_zizmor-${ZIZMOR_VERSION}_govulncheck-${GOVULNCHECK_VERSION}_osv-scanner-${OSV_SCANNER_VERSION}"
     exit 0 ;;
 esac
 

@@ -18,6 +18,9 @@ a fork can fetch it with no credentials.
 | `licenses:headers` | fail if a file outside `third_party/` and `vendor/` carries an MPL, GPL, AGPL, LGPL, SSPL or BUSL licence header | `EXCLUDE` |
 | `licenses:deps` | fail if a Go module linked into `PKGS` is under a licence outside the accepted set (permissive, or MPL-2.0 linked unmodified) and not reviewed in `ALLOW_FILE` | `PKGS` (default `./...`), `ALLOW_FILE` (default `.licenses-allow.txt`) |
 
+| `vuln:go` | govulncheck (pinned): fail on a reachable vulnerability that `BASE` does not have; `BASE=""` fails on any | `BIN`, `PKGS` (default `./...`), `BASE` (default the merge base with `origin/main`) |
+| `vuln:lockfiles` | osv-scanner (pinned) over committed lockfiles of other ecosystems (npm, pip, Cargo...; not `go.mod`): fail on a known-vulnerable package that `BASE` does not have | `BIN`, `BASE` |
+
 `licenses.yml` is included like `go.yml`, under the name `licenses`, and
 `krm-ci.yml`'s test job runs it too, so the vendor repositories and the
 runtime (which have no Taskfile) get it from CI alone.
@@ -80,3 +83,4 @@ remote:
 | krm-ci `v1.2.1` | Unchanged (krm-ci.yml judges a push on the commits it pushed). |
 | krm-ci `v1.2.2` | Unchanged (krm-ci.yml's lint job and krm-security.yml run `lint-setup-command`). |
 | krm-ci `v1.2.3` | Unchanged (govulncheck looks at `govulncheck-packages`, the binaries). |
+| next krm-ci release | `vuln.yml`: `vuln:go` and `vuln:lockfiles`, included as `vuln` (HFL-1411). `krm-ci.yml`'s lint job runs the same two scans on a pull request. |

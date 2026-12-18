@@ -7,7 +7,7 @@ adding one is a `[[repo]]` entry in `ci/krm/repos.toml`.
 
 | Workflow | What it does |
 | --- | --- |
-| `krm-ci.yml` | actionlint, zizmor, gofmt, golangci-lint, gitleaks, govulncheck (only what a PR adds), dependency review, the repository's hermetic check, kind e2e, and one `ci` status to require. Safe for forks: no secrets. |
+| `krm-ci.yml` | actionlint, zizmor, gofmt, golangci-lint, gitleaks, govulncheck (only what a PR adds), osv-scanner on non-Go lockfiles (only what a PR adds), dependency review, the repository's hermetic check, kind e2e, and one `ci` status to require. Safe for forks: no secrets. |
 | `krm-review.yml` | Claude reads the pull request as data, never running it: a security verdict (`hfl/security-review`) and an advisory first pass. Members' PRs on push; anyone else's after a maintainer's `/review`. |
 | `krm-live.yml` | Live tests against real accounts behind three locks: a maintainer's `/ok-to-test-live sha=<head>`, a passing review of that commit, and the `live` environment's approval. |
 | `krm-security.yml` | Weekly full-history gitleaks, govulncheck and zizmor; CodeQL and Scorecard. |

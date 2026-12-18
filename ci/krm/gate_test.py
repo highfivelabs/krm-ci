@@ -277,6 +277,36 @@ class Vulns(unittest.TestCase):
         self.assertEqual(gate.reachable_vulns(""), {})
 
 
+def osv_doc(*pkgs):
+    """pkgs: (name, [ids per group as lists])."""
+    return json.dumps({"results": [{"source": {"path": "web/package-lock.json", "type": "lockfile"}, "packages": [
+        {"package": {"name": n, "version": "1.0.0", "ecosystem": "npm"},
+         "vulnerabilities": [{"id": i} for g in gs for i in g],
+         "groups": [{"ids": g, "aliases": g, "max_severity": "7.5"} for g in gs]}
+        for n, gs in pkgs]}]})
+
+
+class Osv(unittest.TestCase):
+    def test_aliases_count_once(self):
+        r = gate.osv_findings(osv_doc(("lodash", [["GHSA-b", "CVE-1"]])))
+        self.assertEqual(list(r), ["npm/lodash CVE-1"])
+        self.assertEqual(r["npm/lodash CVE-1"]["lockfiles"], ["web/package-lock.json"])
+
+    def test_new(self):
+        base = gate.osv_findings(osv_doc(("lodash", [["GHSA-1"]])))
+        head = gate.osv_findings(osv_doc(("lodash", [["GHSA-1"]]), ("axios", [["GHSA-2"]])))
+        self.assertEqual(list(gate.new_vulns(base, head)), ["npm/axios GHSA-2"])
+        self.assertEqual(gate.new_vulns(head, base), {})
+
+    def test_empty(self):
+        self.assertEqual(gate.osv_findings(""), {})
+        self.assertEqual(gate.osv_findings('{"results": []}'), {})
+
+    def test_bad_input_raises(self):
+        with self.assertRaises(ValueError):
+            gate.osv_findings("not json")
+
+
 class Comment(unittest.TestCase):
     def test_neutralises(self):
         v = gate.decide_verdict(review_out(summary="@octocat <!-- hfl-krm-review --> <img src=x>",

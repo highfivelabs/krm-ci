@@ -7,7 +7,9 @@
 #   lint   actionlint and zizmor on the repository's workflows; gofmt and
 #          golangci-lint (on a pull request, only what it changes); gitleaks
 #          on the pull request's commits; govulncheck, failing on a
-#          reachable vulnerability the pull request adds; GitHub's
+#          reachable vulnerability the pull request adds; osv-scanner on
+#          other ecosystems' lockfiles (npm, pip, Cargo...), failing on a
+#          known-vulnerable package the pull request adds; GitHub's
 #          dependency review (public repositories).
 #   test   the repository's own hermetic check (inputs.check-command): its
 #          generated-files drift check, the build, the tests against its
@@ -286,6 +288,55 @@ jobs:
           # there; a pull request fails only on what it adds.
           if [[ -n "${BASE}" && "${rc}" -ne 0 ]]; then
             echo "::error::this change adds reachable vulnerabilities (above); update the module or avoid the call"
+            exit 1
+          fi
+
+      # Other ecosystems' lockfiles (HFL-1411): osv-scanner, failing a pull
+      # request only on a known-vulnerable package it adds. Go modules stay
+      # govulncheck's (above), which knows what the code calls; go.mod is
+      # not scanned here. A repository without such a lockfile passes.
+      - name: Known-vulnerable lockfile packages this change adds (osv-scanner)
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+        run: |
+          set -euo pipefail
+          gate=../../.hfl-ci/ci/krm/gate.py
+          pattern='(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|requirements[^/]*\.txt|poetry\.lock|uv\.lock|Pipfile\.lock|Cargo\.lock|Gemfile\.lock|composer\.lock)$'
+          # scan DIR OUT: osv-scanner over DIR's committed lockfiles, as JSON
+          # in OUT (empty when there are none). 0: no findings, 1: findings.
+          scan() {
+            local args=()
+            while IFS= read -r f; do args+=(-L "${f}"); done < <(git -C "$1" ls-files | grep -E "${pattern}" || true)
+            : > "$2"
+            if [[ ${#args[@]} -eq 0 ]]; then return 0; fi
+            local rc=0
+            (cd "$1" && osv-scanner scan source --format json "${args[@]}" > "$2") || rc=$?
+            # 0 clean, 1 vulnerabilities found; anything else is a failed scan.
+            if [[ "${rc}" -gt 1 ]]; then echo "::error::osv-scanner failed (exit ${rc}) in $1"; return 2; fi
+          }
+          scan . "${RUNNER_TEMP}/osv-head.json"
+          if [[ ! -s "${RUNNER_TEMP}/osv-head.json" ]]; then
+            echo "no lockfiles of other ecosystems; nothing to scan"
+            echo "### osv-scanner: no lockfiles of other ecosystems" >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          : > "${RUNNER_TEMP}/osv-base.json"
+          if [[ -n "${BASE}" ]]; then
+            [[ -d "${RUNNER_TEMP}/base" ]] || git worktree add -q "${RUNNER_TEMP}/base" "${BASE}"
+            scan "${RUNNER_TEMP}/base" "${RUNNER_TEMP}/osv-base.json"
+          fi
+          result="$(python3 -I "${gate}" osv --base "${RUNNER_TEMP}/osv-base.json" --head "${RUNNER_TEMP}/osv-head.json")" && rc=0 || rc=$?
+          echo "${result}"
+          {
+            echo "### osv-scanner"
+            echo '```json'
+            echo "${result}"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ "${rc}" -eq 2 ]]; then echo "::error::could not read osv-scanner's output"; exit 1; fi
+          # As govulncheck: main reports, a pull request fails on what it adds.
+          if [[ -n "${BASE}" && "${rc}" -ne 0 ]]; then
+            echo "::error::this change adds known-vulnerable packages (above); update the lockfile"
             exit 1
           fi
 

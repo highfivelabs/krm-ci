@@ -1,0 +1,63 @@
+{
+  "summary": "krm-ci gains the lockfile half of vulnerability checking. A new lint step runs osv-scanner over committed lockfiles of other ecosystems (npm, pip, Cargo and the like) and fails a pull request only on a known-vulnerable package it adds against its merge base; on main it reports. A new shared taskfile, taskfiles/vuln.yml, gives a repository's own task check the same two scans: vuln:go (govulncheck) and vuln:lockfiles (osv-scanner).",
+  "primer": {
+    "question": "How does a pull request in a KRM repository learn that it adds a known vulnerability, in Go code or in another ecosystem's lockfile, without failing on findings that were already on main?",
+    "use_cases": [
+      {
+        "name": "A pull request adds a vulnerable npm package",
+        "teams": ["High Five Labs engineering", "outside contributors"],
+        "resources": ["krm-ci.yml lint job", "osv-scanner", "gate.py osv"],
+        "decided": [
+          "The head and the merge base are both scanned; only advisories the head adds fail the pull request.",
+          "On main the step reports only; the weekly security workflow owns what is already there."
+        ],
+        "open_rows": []
+      },
+      {
+        "name": "A developer runs task check before pushing",
+        "teams": ["High Five Labs engineering"],
+        "resources": ["taskfiles/vuln.yml"],
+        "decided": [
+          "vuln:go and vuln:lockfiles compare against the merge base with origin/main, scanned in a temporary git worktree that is removed afterwards.",
+          "BASE=\"\" fails on any finding, for a full audit."
+        ],
+        "open_rows": []
+      }
+    ]
+  },
+  "decisions": [
+    {
+      "title": "Add only the lockfile half to krm-ci.yml",
+      "rationale": "krm-ci.yml already fails a pull request on a reachable Go vulnerability it adds (govulncheck against the merge base), and krm-security.yml already scans everything weekly. Go modules stay govulncheck's because it knows what the code calls; osv-scanner on go.mod would flag unreachable modules.",
+      "example": "A pull request that bumps nothing but adds web/package-lock.json with lodash 4.17.20 fails with npm/lodash and the advisory ID; the same pull request touching only Go code skips the scan and passes this step.",
+      "eli5": "One guard already checks the Go doors and knows which ones are used. This adds a second guard for the other doors, and both only complain about doors the change opened."
+    },
+    {
+      "title": "Key a finding by ecosystem, package and advisory, not path or version",
+      "rationale": "The base is scanned in another directory, and a version bump that stays vulnerable to the same advisory adds nothing new. The first of an advisory group's IDs is the key, so aliases (CVE, GHSA, PYSEC) count once.",
+      "example": "Base has npm/lodash GHSA-1 at 4.17.19; head has it at 4.17.20, still affected: not new. Head adds npm/axios GHSA-2: new, and the pull request fails.",
+      "eli5": "We ask whether the same known problem was already there, not whether the label on the box changed."
+    },
+    {
+      "title": "A no-op in the KRM repositories today",
+      "rationale": "No KRM repository commits a lockfile of another ecosystem today; every one is Go only. The step finds none, says so in the step summary and passes, until a repository adds one.",
+      "example": "cloudflare-krm-extensions: the step prints 'no lockfiles of other ecosystems; nothing to scan' and passes in well under a second.",
+      "eli5": "The new guard stands at doors that do not exist yet, so for now it just reports that there is nothing to check."
+    },
+    {
+      "title": "Pinned tools, installed the way the others are",
+      "rationale": "osv-scanner 2.7.1 comes from tools.sh as a release binary checked against the release's SHA-256 (a bare binary, not an archive). The shared taskfile installs govulncheck v1.10.0 and osv-scanner v2.7.1 with go install, which the Go checksum database verifies, because a remote taskfile cannot read tools.sh.",
+      "example": "tools.sh --pins now ends with _osv-scanner-2.7.1, so the lint job's tool cache key changes once and refills.",
+      "eli5": "Every tool is a known, fingerprinted copy, so nobody can swap it out from under us."
+    }
+  ],
+  "risks": [
+    "Secrets: none. The step runs in the lint job of a pull_request workflow with no secrets and a read-only token; osv-scanner reads the lockfiles and queries the public OSV API with package names and versions only.",
+    "Permissions: none change. The lint job keeps contents: read.",
+    "Supply chain: osv-scanner is a new binary in CI, pinned to 2.7.1 and refused on a checksum mismatch.",
+    "Noise: requirements.txt is resolved transitively by osv-scanner over the network, so a new advisory can appear between scans; base and head are scanned in the same run, so it shows on both and is not new.",
+    "Fan-out: the release that ships this opens the usual pin-move pull request in every repository that calls krm-ci."
+  ],
+  "diagram": {"nodes": [], "edges": []},
+  "questions": []
+}

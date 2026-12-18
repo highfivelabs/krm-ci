@@ -27,7 +27,7 @@ tasks:
       - dagger/install-dagger.sh "{{.ROOT_DIR}}/bin"
 
   "krm:tools":
-    desc: 'The baseline''s lint and security tools (golangci-lint, gitleaks, actionlint, zizmor, govulncheck) at its pins, checksummed, into ~/.local/hfl-krm-tools (ci/krm/tools.sh)'
+    desc: 'The baseline''s lint and security tools (golangci-lint, gitleaks, actionlint, zizmor, govulncheck, osv-scanner) at its pins, checksummed, into ~/.local/hfl-krm-tools (ci/krm/tools.sh)'
     cmds:
       - ci/krm/tools.sh {{.CLI_ARGS}}
 
