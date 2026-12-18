@@ -13,6 +13,13 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Fixed
+
+- The linked-modules licence step judges a push on before..after, as a pull
+  request is on its base. A documentation-only push to an operator
+  repository no longer fails it for the upstream checkout the skipped check
+  never fetched (config-connector-extensions main, HFL-1120).
+
 ### Added
 
 - osv-scanner 2.7.1 (`ci/krm/tools.sh`) and a lint step in `krm-ci.yml`
