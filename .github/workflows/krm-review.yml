@@ -146,6 +146,30 @@ jobs:
               < "${t}/roles.tsv" > "${t}/people.json"
             cat "${t}/people.json"
             people=(--people "${t}/people.json")
+            # A team-rules sync that only rewrites the generated block in
+            # AGENTS.md/CLAUDE.md passes without a model (HFL-1408). gate.py
+            # decides, from GitHub's records; this only skips the fetch for
+            # every other pull request.
+            if [[ "$(jq -r '.user.login + " " + .head.ref' "${t}/pr.json")" == "highfivelabs-factory[bot] hfl/workspace-agent-rules" ]]; then
+              head_sha="$(jq -r .head.sha "${t}/pr.json")"
+              mb="$(gh api "repos/${REPO}/compare/$(jq -r .base.sha "${t}/pr.json")...${head_sha}" --jq .merge_base_commit.sha)"
+              gh api --paginate "repos/${REPO}/pulls/${NUMBER}/files" | jq -s 'add // []' > "${t}/sync-files.json"
+              echo '{}' > "${t}/sync-base.json"
+              echo '{}' > "${t}/sync-head.json"
+              for name in AGENTS.md CLAUDE.md; do
+                jq -e --arg n "${name}" 'any(.[]; .filename == $n)' "${t}/sync-files.json" > /dev/null || continue
+                for side in base head; do
+                  ref="${mb}"; [[ "${side}" == head ]] && ref="${head_sha}"
+                  if gh api -H "Accept: application/vnd.github.raw+json" "repos/${REPO}/contents/${name}?ref=${ref}" > "${t}/sync-text" 2>/dev/null; then
+                    jq --arg n "${name}" --rawfile v "${t}/sync-text" '.[$n] = $v' "${t}/sync-${side}.json" > "${t}/sync-next.json"
+                    mv "${t}/sync-next.json" "${t}/sync-${side}.json"
+                  fi
+                done
+              done
+              jq -n --slurpfile f "${t}/sync-files.json" --slurpfile b "${t}/sync-base.json" --slurpfile h "${t}/sync-head.json" \
+                '{files: $f[0], base: $b[0], head: $h[0]}' > "${t}/sync.json"
+              people+=(--sync-change "${t}/sync.json")
+            fi
           fi
           python3 -I .hfl-ci/ci/krm/gate.py admit --event-name "${EVENT_NAME}" --event "${GITHUB_EVENT_PATH}" \
             --pr "${t}/pr.json" --role "${role}" --auto "${AUTO}" "${people[@]}" > "${t}/admit.json"
@@ -155,6 +179,11 @@ jobs:
             "${t}/admit.json" >> "${GITHUB_OUTPUT}"
           jq -r .reason "${t}/admit.json" >> "${GITHUB_STEP_SUMMARY}"
           sha="$(jq -r .sha "${t}/admit.json")"
+          if jq -e .sync "${t}/admit.json" > /dev/null; then
+            gh api -X POST "repos/${REPO}/statuses/${sha}" -f state=success -f context="${CONTEXT}" \
+              -f description="team-rules sync: reviewed in workspace" -f target_url="${RUN_URL}" > /dev/null
+            exit 0
+          fi
           if jq -e .run "${t}/admit.json" > /dev/null; then
             desc="Reviewing"
           elif jq -e .wait "${t}/admit.json" > /dev/null; then

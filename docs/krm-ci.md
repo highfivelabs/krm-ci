@@ -319,6 +319,22 @@ in place on every run.
   the role write, maintain or admin comments `/review` (the comment's first
   line; bots don't count). Each `/review` reviews the head at that moment,
   once. A later push needs another `/review`.
+- **A team-rules sync passes without a model (HFL-1408).** The workspace
+  repository's sync rewrites one generated block, between the
+  `HFL-WORKSPACE` BEGIN and END markers, at the end of `AGENTS.md` and
+  `CLAUDE.md`. Its text was reviewed when its workspace pull request
+  merged, so a second review here adds nothing and only stalls ~40 pull
+  requests. The admit job posts `success` ("team-rules sync: reviewed in
+  workspace"), drafts included, only when all of these hold, read from the
+  event and the API, never the title: the pull request's author and the
+  event's sender are the `highfivelabs-factory[bot]` App (login, type Bot
+  and user id); the head branch is `hfl/workspace-agent-rules` in the
+  repository itself; every commit's author is the App; every changed file
+  is a modified root `AGENTS.md` or `CLAUDE.md`; and each has exactly one
+  block, with every line before its BEGIN and after its END unchanged from
+  the merge base. Anything else, including a person's push to that branch,
+  is reviewed as before. This status carries no `hfl-review-verdict`, so it
+  never admits a live run.
 - A command comment (`/review`, `/ok-to-test-live`) is answered on the
   pull request. It gets 👀 when its run starts, then 👍, 👎 or 😕 for the
   outcome. It also gets one reply that quotes and links it. The run edits

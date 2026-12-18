@@ -1,0 +1,34 @@
+{
+  "summary": "The team-rules sync's pull requests (branch hfl/workspace-agent-rules, opened by the highfivelabs-factory App) now pass hfl/security-review without a model review, but only when the App wrote every part of them and they change nothing but the generated HFL-WORKSPACE block in the root AGENTS.md or CLAUDE.md. Every other pull request, including a person's push to that branch, is reviewed exactly as before.",
+  "primer": {
+    "question": "When may a pull request that edits agent instructions skip the security review, without opening a way round it?",
+    "use_cases": [
+      {"name": "The sync rewrites the block in about 40 repositories", "teams": ["High Five Labs engineering"], "resources": ["AGENTS.md", "CLAUDE.md", "hfl/workspace-agent-rules"], "decided": ["The block's text was reviewed when its workspace pull request merged.", "The admit job posts success with the description team-rules sync: reviewed in workspace.", "Drafts get the status too, so the sync can see green checks and mark them ready."], "open_rows": ["Q1"]},
+      {"name": "Someone else uses the same branch or files", "teams": ["High Five Labs engineering", "outside contributors"], "resources": ["hfl/security-review"], "decided": ["A person as author, sender or commit author, a fork, another file, a rename, or a line outside the markers takes today's path."], "open_rows": []}
+    ]
+  },
+  "decisions": [
+    {"title": "Identity comes from GitHub's records, never the title", "rationale": "A title or body is free text anyone can copy. The event payload's author and sender, and the API's commit authors, are set by GitHub. The App is matched by login, type Bot and user id together.", "example": "A member opens a pull request titled like the sync, on hfl/workspace-agent-rules, changing only the block: author is a User, so it is reviewed by the model as before.", "eli5": "We check who GitHub says made the change, not what the change says about itself."},
+    {"title": "The sender of each event must also be the App", "rationale": "Anyone with write access can push to the App's branch and the pull request's author stays the App. Commit author emails can be set by hand, so they are not enough alone. The event sender is the account that pushed or marked ready, and GitHub sets it.", "example": "A person pushes a commit to the App's branch: the synchronize event's sender is that person, so the head is reviewed by the model.", "eli5": "Even on the robot's branch, if a person pushed the latest change, a person-level review still happens."},
+    {"title": "Only the block may change, checked by text, not by diff hunks", "rationale": "For each file, the lines before the BEGIN marker and after the END marker must be identical at the merge base and the head, and each side must have exactly one BEGIN, one END and no other HFL-WORKSPACE text. This is the same as every changed line falling inside the markers, without parsing patches.", "example": "The sync changes one line of the essentials inside the block of krm-ci's AGENTS.md: passes. It also adds a line to .gitignore: today's path.", "eli5": "Everything outside the fenced section must be byte-for-byte the same as before."},
+    {"title": "The status never admits a live run", "rationale": "The live gate already requires the review run's own hfl-review-verdict artifact, which only the post job of a real review writes. The admit job writes none.", "example": "A maintainer comments /ok-to-test-live on a sync pull request: the gate refuses it, because no verdict record exists for that head."}
+  ],
+  "risks": [
+    "Secrets and permissions: no new secret or permission. The admit job already had pull-requests read and statuses write; it now also reads the changed files, a compare and two file contents through the same token.",
+    "The guarantee rests on the factory App's private key, which lives in a main-only environment in the workspace (HFL-1292). Whoever holds that key can already push anything to these branches.",
+    "The gate does not compare the block's text with the workspace's sync/blocks source; the workspace is private and the job's token cannot read it (Q1).",
+    "A first-time block, a FACTORY-COORD removal or a .gitignore change from the sync still waits for /review. That is deliberate: those lines are outside the block."
+  ],
+  "diagram": {"svg": "walkthroughs/diagrams/HFL-1408-sync-review.svg", "caption": "The admit job passes a sync pull request without a model only when both checks hold; anything else goes the way it does today.", "nodes": [], "edges": []},
+  "questions": [
+    {"id": "Q1", "text": "Should the gate also check that the block's text matches the workspace's sync/blocks source on main?",
+     "context": "Today the gate trusts that whatever the App writes between the markers came from the workspace, because only the sync holds the App's key.",
+     "eli5": "We trust the robot's signature. We could also compare what it wrote with the original, but that needs a key that can read a private repository.",
+     "recommendation": "A",
+     "why": "The App identity already bounds who can write the block, and adding a cross-repository read credential to a pull_request_target job adds a secret and a concept for little gain.",
+     "options": [
+       {"letter": "A", "text": "No: the App identity is the guarantee", "case": "Keeps the job credential-free beyond its own token; a stolen App key could push anything anyway.", "detail": "The block can only be written by an account holding the App's key, which only main's sync job can read.", "pros": ["No new secret", "No new failure mode when the workspace changes"], "cons": ["A bug in the sync that writes wrong text inside the block would pass"]},
+       {"letter": "B", "text": "Yes: fetch sync/blocks/<category>.md at workspace main and compare", "case": "Catches a sync bug writing the wrong text, at the cost of a read credential for a private repository in every review run.", "detail": "Needs a read-only token for highfivelabs/workspace in each repository's review workflow, and the category from sync/repos.toml.", "pros": ["Content checked, not only authorship"], "cons": ["Adds a secret to pull_request_target", "The sync and the gate must agree on the exact rendering", "Workspace main can move between the sync and the check"]}
+     ]}
+  ]
+}

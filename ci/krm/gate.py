@@ -13,6 +13,7 @@ tree, so a pull request cannot change the rules it is judged by.
   gate.py live      --event FILE --pr FILE --role ROLE --statuses FILE
                     [--allowed-roles admin,maintain] [--max-kinds N]
   gate.py admit     --event-name NAME --event FILE --pr FILE [--role ROLE] [--auto OWNER,MEMBER]
+                    [--people FILE] [--sync-change FILE]
   gate.py redact    --file FILE [--redact-env NAME...]   (in place)
   gate.py siblings  --diff FILE --root HEAD_CHECKOUT      -> JSON (calls gh api)
   gate.py vulns     --base FILE --head FILE    (govulncheck -format json)
@@ -636,6 +637,9 @@ class Admission:
     # it gets a reply (render_reply). Never a bot's, so two bots can't
     # answer each other forever.
     command: bool = False
+    # The pull request is a team-rules sync that only rewrites the generated
+    # block (decide_sync): post success without a model review.
+    sync: bool = False
 
 
 def decide_admit(*, event_name: str, event: dict, **kw) -> Admission:
@@ -657,6 +661,7 @@ def _decide_admit(
     auto_associations=("OWNER", "MEMBER"),
     allowed_roles=("admin", "maintain", "write"),
     people: dict | None = None,
+    sync_change: dict | None = None,
 ) -> Admission:
     """Whether to run the review now, and on what. A model review costs
     money, so only organisation members are reviewed on their own pushes;
@@ -674,13 +679,26 @@ def _decide_admit(
     and GITHUB_TOKEN can't see private membership, so the role write,
     maintain or admin stands in for it. A pull request is reviewed
     automatically only when its author and every commit's author are
-    trusted; Co-authored-by trailers are not commit authors."""
+    trusted; Co-authored-by trailers are not commit authors.
+
+    sync_change (pull_request_target): the change as decide_sync reads it,
+    fetched only for a pull request that looks like a team-rules sync. When
+    decide_sync accepts it, the review passes without a model, drafts
+    included: a status costs nothing, and the sync marks its draft ready
+    only once its checks are green."""
     def target(reason, run=True, wait=False):
         return Admission(run, wait, reason, int(pr.get("number") or 0), pr.get("head", {}).get("sha", ""),
                          (pr.get("head", {}).get("repo") or {}).get("full_name", ""), pr.get("base", {}).get("sha", ""))
 
     if pr.get("state") != "open":
         return Admission(False, reason="the pull request is not open")
+    if (event_name == "pull_request_target" and event.get("action") in REVIEW_ACTIONS
+            and sync_change is not None):
+        ok, why = decide_sync(event, pr, people, sync_change)
+        if ok:
+            a = target(why, run=False)
+            a.sync = True
+            return a
     if pr.get("draft"):
         return Admission(False, reason="a draft is not reviewed")
     if event_name == "pull_request_target":
@@ -718,6 +736,83 @@ def _decide_admit(
                                            f"/review needs one of {', '.join(allowed_roles)}")
         return target(f"/review from {c.get('user', {}).get('login')}")
     return Admission(False, reason=f"event {event_name} does not start a review")
+
+
+# --- Team-rules sync pull requests (HFL-1408) ---------------------------------
+
+# The workspace repository's sync (factory sync-agents, as the factory App)
+# rewrites one generated block at the end of each repository's AGENTS.md and
+# CLAUDE.md, on one branch. The block's text was reviewed when its workspace
+# pull request merged, so a pull request that changes nothing else needs no
+# second review here. Everything below must hold, checked against GitHub's
+# own records (the event, the API), never the title or the body; anything
+# else takes the ordinary path.
+SYNC_BOT = "highfivelabs-factory[bot]"
+SYNC_BOT_ID = 354758749
+SYNC_BRANCH = "hfl/workspace-agent-rules"
+SYNC_FILES = ("AGENTS.md", "CLAUDE.md")  # at the repository's root only
+SYNC_BEGIN = re.compile(r"<!-- HFL-WORKSPACE: BEGIN[^>]*-->")  # bin/sync-agents BEGIN_RE
+SYNC_END = "<!-- HFL-WORKSPACE: END -->"
+SYNC_DESCRIPTION = "team-rules sync: reviewed in workspace"
+
+
+def _is_sync_bot(user) -> bool:
+    user = user or {}
+    return user.get("login") == SYNC_BOT and user.get("type") == "Bot" and user.get("id") == SYNC_BOT_ID
+
+
+def outside_block(text) -> tuple[list[str], list[str]] | None:
+    """The lines before the generated block's BEGIN line and after its END
+    line, or None unless the text has exactly one BEGIN line and one END
+    line, in that order (each marker alone on its line)."""
+    if not isinstance(text, str):
+        return None
+    lines = text.split("\n")
+    begins = [i for i, ln in enumerate(lines) if SYNC_BEGIN.fullmatch(ln)]
+    ends = [i for i, ln in enumerate(lines) if ln == SYNC_END]
+    if len(begins) != 1 or len(ends) != 1 or begins[0] >= ends[0]:
+        return None
+    if sum(ln.count("HFL-WORKSPACE") for ln in lines) != 2:
+        return None  # a marker written anywhere else makes the block ambiguous
+    return lines[:begins[0]], lines[ends[0] + 1:]
+
+
+def decide_sync(event: dict, pr: dict, people: dict | None, change: dict) -> tuple[bool, str]:
+    """Whether a pull request is a team-rules sync that changes only the
+    generated block. change: {"files": GET /pulls/{n}/files, "base": {name:
+    text at the merge base}, "head": {name: text at the head}}. Returns
+    (ok, why); why names the first condition that fails."""
+    ev = event.get("pull_request") or {}
+    if not (_is_sync_bot(ev.get("user")) and _is_sync_bot(pr.get("user"))):
+        return False, "not opened by the sync's App"
+    if not _is_sync_bot(event.get("sender")):
+        return False, "this event was not sent by the sync's App"
+    for p in (ev, pr):
+        head, base = p.get("head") or {}, p.get("base") or {}
+        if head.get("ref") != SYNC_BRANCH:
+            return False, f"head branch is not {SYNC_BRANCH}"
+        if not (head.get("repo") or {}).get("full_name") or \
+                (head.get("repo") or {}).get("full_name") != (base.get("repo") or {}).get("full_name"):
+            return False, "head is not in the repository itself"
+    if (ev.get("head") or {}).get("sha") != (pr.get("head") or {}).get("sha"):
+        return False, "the head moved since this event"
+    if people is None or people.get("unlinked") or \
+            set((people.get("commit_authors") or {})) != {SYNC_BOT}:
+        return False, "a commit is not the sync's App's"
+    files = change.get("files")
+    if not isinstance(files, list) or not files:
+        return False, "no changed files"
+    for f in files:
+        name = f.get("filename")
+        if name not in SYNC_FILES or f.get("previous_filename") or f.get("status") != "modified":
+            return False, f"{name} is not a modified root AGENTS.md or CLAUDE.md"
+        before = outside_block((change.get("base") or {}).get(name))
+        after = outside_block((change.get("head") or {}).get(name))
+        if before is None or after is None:
+            return False, f"{name}: no single generated block on both sides"
+        if before != after:
+            return False, f"{name}: a change outside the generated block"
+    return True, f"{SYNC_DESCRIPTION} (" + ", ".join(sorted(f["filename"] for f in files)) + ")"
 
 
 # --- Replies to command comments (HFL-897) -------------------------------------
@@ -1060,6 +1155,7 @@ def main(argv=None) -> int:
     a.add_argument("--role", default="")
     a.add_argument("--auto", default="OWNER,MEMBER", help="author associations reviewed without /review")
     a.add_argument("--people", help="JSON: the author's and each commit author's role (pull_request_target)")
+    a.add_argument("--sync-change", help="JSON: a team-rules sync's files and base/head texts (decide_sync)")
     a = sub.add_parser("reply")
     a.add_argument("--command", required=True)
     a.add_argument("--state", required=True, choices=REPLY_STATES)
@@ -1178,7 +1274,8 @@ def main(argv=None) -> int:
             d = decide_admit(event_name=args.event_name, event=_load(args.event), pr=_load(args.pr),
                              commenter_role=args.role,
                              auto_associations=tuple(a for a in args.auto.split(",") if a),
-                             people=_load(args.people) if args.people else None)
+                             people=_load(args.people) if args.people else None,
+                             sync_change=_load(args.sync_change) if args.sync_change else None)
             print(json.dumps(asdict(d)))
             return 0
         if args.cmd == "reply":

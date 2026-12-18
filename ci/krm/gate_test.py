@@ -532,6 +532,114 @@ class Admit(unittest.TestCase):
         self.assertFalse(gate.decide_admit(event_name="pull_request", event={"action": "opened"}, pr=fullpr("OWNER")).run)
 
 
+BOT = {"login": gate.SYNC_BOT, "type": "Bot", "id": gate.SYNC_BOT_ID}
+HUMAN = {"login": "alice", "type": "User", "id": 1}
+BEGIN = "<!-- HFL-WORKSPACE: BEGIN (generated from highfivelabs/workspace sync/blocks/private.md by bin/sync-agents; edit it there) -->"
+END = "<!-- HFL-WORKSPACE: END -->"
+
+
+def agents(own="# Rules\n\nOur own rule.\n", block="Old essentials.\n"):
+    return f"{own}\n{BEGIN}\n{block}{END}\n"
+
+
+class Sync(unittest.TestCase):
+    """HFL-1408: the team-rules sync's PRs pass hfl/security-review without
+    a model only when the App rewrote nothing but the generated block."""
+
+    def pr(self, user=BOT, branch=gate.SYNC_BRANCH, head_repo="org/repo", draft=False):
+        return {"number": 9, "state": "open", "draft": draft, "author_association": "CONTRIBUTOR", "user": user,
+                "head": {"sha": SHA, "ref": branch, "repo": {"full_name": head_repo}},
+                "base": {"sha": OTHER, "repo": {"full_name": "org/repo"}}}
+
+    def admit(self, *, user=BOT, sender=BOT, branch=gate.SYNC_BRANCH, files=None, base=None, head=None,
+              commits=None, action="synchronize", draft=False, head_repo="org/repo"):
+        pr = self.pr(user, branch, head_repo, draft)
+        files = files if files is not None else [f("AGENTS.md", 1, 1)]
+        change = {"files": files,
+                  "base": base if base is not None else {"AGENTS.md": agents()},
+                  "head": head if head is not None else {"AGENTS.md": agents(block="New essentials.\n")}}
+        people = {"author_role": "none", "unlinked": 0,
+                  "commit_authors": commits if commits is not None else {gate.SYNC_BOT: "none"}}
+        return gate.decide_admit(event_name="pull_request_target",
+                                 event={"action": action, "pull_request": pr, "sender": sender},
+                                 pr=pr, people=people, sync_change=change)
+
+    def assertOrdinary(self, d):
+        self.assertFalse(d.sync, d.reason)
+        self.assertTrue(d.wait, d.reason)  # today's path: the App is no member, so it waits for /review
+
+    def test_bot_changes_only_the_block_passes(self):
+        d = self.admit()
+        self.assertTrue(d.sync, d.reason)
+        self.assertFalse(d.run)
+        self.assertEqual(d.sha, SHA)
+        self.assertIn(gate.SYNC_DESCRIPTION, d.reason)
+
+    def test_both_files_and_a_draft_pass(self):
+        files = [f("AGENTS.md", 1, 1), f("CLAUDE.md", 1, 1)]
+        side = lambda b: {"AGENTS.md": agents(block=b), "CLAUDE.md": agents("# Claude\n", b)}  # noqa: E731
+        self.assertTrue(self.admit(files=files, base=side("a\n"), head=side("b\nc\n")).sync)
+        self.assertTrue(self.admit(draft=True, action="opened").sync)
+
+    def test_bot_changes_outside_the_block(self):
+        self.assertOrdinary(self.admit(head={"AGENTS.md": agents(own="# Rules\n\nA new rule.\n",
+                                                                block="New essentials.\n")}))
+        self.assertOrdinary(self.admit(head={"AGENTS.md": agents(block="New.\n") + "after the block\n"}))
+
+    def test_markers_moved_or_doubled(self):
+        two = agents() + f"{BEGIN}\nmore\n{END}\n"
+        self.assertOrdinary(self.admit(head={"AGENTS.md": two}))
+        self.assertOrdinary(self.admit(head={"AGENTS.md": "# Rules\n\nOur own rule.\n\nno block\n"}))
+        self.assertOrdinary(self.admit(base={"AGENTS.md": "# Rules\n"}))  # a first block adds lines outside it
+        inner = agents(block="see <!-- HFL-WORKSPACE: END --> here\n")
+        self.assertOrdinary(self.admit(head={"AGENTS.md": inner}))
+
+    def test_human_author_on_the_sync_branch(self):
+        self.assertOrdinary(self.admit(user=HUMAN, sender=HUMAN, commits={"alice": "none"}))
+        forged = {"login": gate.SYNC_BOT, "type": "User", "id": 2}
+        self.assertOrdinary(self.admit(user=forged, sender=forged))
+
+    def test_a_person_pushes_to_the_bots_branch(self):
+        self.assertOrdinary(self.admit(sender=HUMAN))
+        self.assertOrdinary(self.admit(commits={gate.SYNC_BOT: "none", "alice": "write"}))
+
+    def test_bot_changes_another_file(self):
+        self.assertOrdinary(self.admit(files=[f("AGENTS.md", 1, 1), f(".gitignore", 2, 0)]))
+        self.assertOrdinary(self.admit(files=[f("docs/AGENTS.md", 1, 1)],
+                                       base={"docs/AGENTS.md": agents()}, head={"docs/AGENTS.md": agents(block="x\n")}))
+        renamed = f("AGENTS.md", 1, 1, prev="RULES.md")
+        self.assertOrdinary(self.admit(files=[renamed]))
+
+    def test_other_branch_fork_or_no_files(self):
+        self.assertOrdinary(self.admit(branch="feat/x"))
+        self.assertOrdinary(self.admit(head_repo="someone/fork"))
+        self.assertOrdinary(self.admit(files=[]))
+
+    def test_without_the_change_today_s_path(self):
+        pr = self.pr()
+        d = gate.decide_admit(event_name="pull_request_target",
+                              event={"action": "synchronize", "pull_request": pr, "sender": BOT}, pr=pr,
+                              people={"author_role": "none", "unlinked": 0, "commit_authors": {gate.SYNC_BOT: "none"}})
+        self.assertFalse(d.sync)
+
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            pr = self.pr()
+            paths = {}
+            for name, v in {"event": {"action": "synchronize", "pull_request": pr, "sender": BOT}, "pr": pr,
+                            "people": {"author_role": "none", "unlinked": 0, "commit_authors": {gate.SYNC_BOT: "none"}},
+                            "sync": {"files": [f("AGENTS.md", 1, 1)], "base": {"AGENTS.md": agents()},
+                                     "head": {"AGENTS.md": agents(block="New.\n")}}}.items():
+                paths[name] = os.path.join(d, name + ".json")
+                with open(paths[name], "w") as fh:
+                    json.dump(v, fh)
+            out = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gate.py"), "admit",
+                                  "--event-name", "pull_request_target", "--event", paths["event"], "--pr", paths["pr"],
+                                  "--people", paths["people"], "--sync-change", paths["sync"]],
+                                 capture_output=True, text=True, check=True).stdout
+            self.assertTrue(json.loads(out)["sync"])
+
+
 class CredentialPolicy(unittest.TestCase):
     """HFL-1000: the auth mode names the one credential a review may use;
     anything else stops the review instead of falling back."""
