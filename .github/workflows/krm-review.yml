@@ -563,6 +563,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      issues: write
       pull-requests: write
       statuses: write
     steps:
@@ -614,13 +615,35 @@ jobs:
           esac
           # This run's own record of its verdict. krm-live.yml trusts it, not
           # the status: any workflow in the repository can post a status as
-          # github-actions[bot], but only this run has this artifact.
+          # github-actions[bot], but only this run has this artifact. A skipped
+          # review passes the status so PRs can merge on tests (HFL-1436), but
+          # its record says skipped so live cloud runs still need a real review.
+          skipped=false
+          if [[ -f verdict.json ]] && jq -e .skipped verdict.json >/dev/null 2>&1; then
+            skipped=true
+          fi
+          record_state="${state}"
+          [[ "${skipped}" == "true" ]] && record_state=skipped
           sensitive="$(jq '(.sensitive // ["unknown"]) | length > 0' out/classify.json)"
-          jq -n --arg sha "${SHA}" --arg state "${state}" --argjson sensitive "${sensitive}" \
+          jq -n --arg sha "${SHA}" --arg state "${record_state}" --argjson sensitive "${sensitive}" \
             '{sha: $sha, state: $state, sensitive: $sensitive}' > verdict-record/verdict.json
           gh api -X POST "repos/${REPO}/statuses/${SHA}" -f state="${state}" -f context=hfl/security-review \
             -f description="${desc:0:140}" -f target_url="${RUN_URL}" > /dev/null
           echo "${state}: ${desc}" >> "${GITHUB_STEP_SUMMARY}"
+
+          if [[ "${skipped}" == "true" ]]; then
+            gh api -X POST "repos/${REPO}/labels" \
+              -f name="needs-model-review" \
+              -f color="fbca04" \
+              -f description="Model review skipped due to usage limit or low credit; re-run after reset" \
+              >/dev/null 2>&1 || true
+            if ! gh api -X POST "repos/${REPO}/issues/${NUMBER}/labels" \
+                -f "labels[]=needs-model-review" >/dev/null; then
+              echo "::warning::could not add needs-model-review label to #${NUMBER}"
+            fi
+          elif [[ "${state}" == "success" || "${state}" == "failure" ]]; then
+            gh api -X DELETE "repos/${REPO}/issues/${NUMBER}/labels/needs-model-review" >/dev/null 2>&1 || true
+          fi
 
           if [[ "${post_comment}" == "true" ]]; then
             fp=()

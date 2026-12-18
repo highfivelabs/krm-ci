@@ -358,7 +358,6 @@ class RunFailure(unittest.TestCase):
             (failed("Invalid API key · Fix external API key"), 1, "", "auth"),
             (failed("OAuth token has expired"), 1, "", "auth"),
             (failed("x", api_error_status=401), 1, "", "auth"),
-            (failed("Claude AI usage limit reached|1764374400"), 1, "", "limit"),
             (failed("API Error: 429", api_error_status=429), 1, "", "limit"),
             (failed("API Error: 529 Overloaded"), 1, "", "overloaded"),
             (failed("API Error", api_error_status=500), 1, "", "overloaded"),
@@ -382,8 +381,58 @@ class RunFailure(unittest.TestCase):
         self.assertIn("won't help", v.next_step)
 
     def test_retryable_causes_say_review_again(self):
-        for r in [failed("usage limit reached"), failed("Overloaded"), {}]:
+        for r in [failed("rate limit reached"), failed("Overloaded"), {}]:
             self.assertIn("`/review` again", self.cause(r, 1).next_step)
+
+    def test_usage_limit_and_credit_low_skip_as_success(self):
+        cases = [
+            (failed("You've hit your weekly limit · resets 3am (America/Chicago)", api_error_status=429,
+                    api_error="usage_limit_reached"),
+             "skipped: no model credential (resets 3am (America/Chicago))"),
+            (failed("Claude AI usage limit reached|1764374400"),
+             "skipped: no model credential"),
+            (failed("Your credit balance is too low to access the Anthropic API.", api_error_status=400),
+             "skipped: no model credential"),
+        ]
+        for result, want_desc in cases:
+            with self.subTest(want_desc=want_desc):
+                v = gate.decide_verdict(result, self.c, exit_code=1)
+                self.assertTrue(v.passed)
+                self.assertTrue(v.skipped)
+                self.assertEqual(v.state, "success")
+                self.assertEqual(v.cause, "credential_limit")
+                self.assertEqual(v.description, want_desc)
+                self.assertIn("`/review` again", v.next_step)
+
+    def test_usage_limit_comment_has_skip_note_and_no_live_command(self):
+        v = gate.decide_verdict(
+            failed("You've hit your weekly limit · resets 3am (America/Chicago)", api_error_status=429),
+            gate.Classification(sensitive=["go.mod"]),
+            exit_code=1,
+        )
+        body = gate.render_comment(SHA, json.loads(json.dumps(gate.asdict(v))), None, {"sensitive": ["go.mod"]}, "u")
+        self.assertIn("skipped: no model credential (resets 3am (America/Chicago))", body)
+        self.assertIn("`/review` again", body)
+        self.assertNotIn("/ok-to-test-live", body)
+
+    def test_non_limit_errors_still_fail(self):
+        for r in [
+            failed("Not logged in · Please run /login"),
+            failed("API Error: 429", api_error_status=429),
+            failed("API Error: 529 Overloaded"),
+            failed("something odd"),
+        ]:
+            with self.subTest(result=r):
+                v = gate.decide_verdict(r, self.c, exit_code=1)
+                self.assertFalse(v.passed)
+                self.assertFalse(v.skipped)
+                self.assertEqual(v.state, "error")
+
+    def test_job_failure_with_usage_limit_still_fails(self):
+        v = gate.decide_verdict(failed("You've hit your weekly limit"), self.c, exit_code=1, job_result="failure")
+        self.assertFalse(v.passed)
+        self.assertFalse(v.skipped)
+        self.assertEqual(v.state, "error")
 
     def test_message_is_redacted(self):
         key = "sk-ant-oat01-" + "z" * 40
