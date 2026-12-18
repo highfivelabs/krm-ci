@@ -524,17 +524,31 @@ jobs:
       # After the check: an operator repository's packages load only once
       # its check has fetched the upstream checkout. A pull request that
       # changes no go.mod, go.sum or .licenses-allow.txt links the same
-      # modules as its base, so it skips this; a push checks everything.
+      # modules as its base, so it skips this; so does a push (judged on
+      # before..after); only a push with no usable before checks everything.
       - name: Licences (linked Go modules)
         if: inputs.licenses-packages != '' && matrix.shard == 1
         env:
           PKGS: ${{ inputs.licenses-packages }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          # A push is judged on what it pushed (before..after), as the check
+          # is: a documentation-only push runs no check, so an operator
+          # repository's upstream checkout is absent and its packages
+          # cannot load (HFL-1120).
+          changed=""
           if [[ "${EVENT}" == pull_request ]]; then
             changed="$(git diff --name-only "$(git merge-base "${BASE}" HEAD)" HEAD)"
+          elif [[ "${EVENT}" == push && -n "${BEFORE}" && ! "${BEFORE}" =~ ^0+$ ]] \
+            && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            changed="$(git diff --name-only "${BEFORE}" HEAD)"
+          else
+            EVENT=all
+          fi
+          if [[ "${EVENT}" != all ]]; then
             if ! grep -Eq '(^|/)go\.(mod|sum)$|(^|/)\.licenses-allow\.txt$' <<<"${changed}"; then
               echo "licences: no go.mod, go.sum or .licenses-allow.txt changed; the linked modules are the base's"
               exit 0
