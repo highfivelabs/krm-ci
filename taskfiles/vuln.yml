@@ -1,0 +1,144 @@
+# Copyright 2026 High Five Labs
+# SPDX-License-Identifier: Apache-2.0
+#
+# Known vulnerabilities, for a repository's own `task check` (HFL-1411): the
+# same two scans krm-ci.yml's lint job runs on a pull request. Include it
+# remotely, pinned to a krm-ci tag and this file's checksum
+# (taskfiles/README.md):
+#
+#   includes:
+#     vuln:
+#       taskfile: https://github.com/highfivelabs/krm-ci.git//taskfiles/vuln.yml?ref=vX.Y.Z
+#       checksum: <sha256 of this file at that tag>
+#       vars: {BIN: "{{.ROOT_DIR}}/bin"}
+#
+#   vuln:go         govulncheck: Go modules and the standard library, judged
+#                   by what the code calls
+#   vuln:lockfiles  osv-scanner: other ecosystems' lockfiles (npm, pip,
+#                   Cargo...); go.mod stays govulncheck's
+#
+# With BASE (a commit; by default the merge base with origin/main), each
+# fails only on a finding that BASE does not have: BASE is scanned in a
+# temporary git worktree. BASE="" fails on any finding.
+version: '3'
+
+vars:
+  GOVULNCHECK_PKG: golang.org/x/vuln/cmd/govulncheck@v1.10.0
+  OSV_SCANNER_PKG: github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1
+  LOCKFILES: '(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|requirements[^/]*\.txt|poetry\.lock|uv\.lock|Pipfile\.lock|Cargo\.lock|Gemfile\.lock|composer\.lock)$'
+  MERGE_BASE:
+    sh: git merge-base origin/main HEAD 2>/dev/null || true
+
+tasks:
+  # go install a pinned tool into BIN, once per version (a stamp beside it).
+  install:
+    internal: true
+    requires:
+      vars: [BIN, NAME, PKG]
+    status:
+      - test -x "{{.BIN}}/{{.NAME}}"
+      - test "$(cat "{{.BIN}}/.{{.NAME}}.version" 2>/dev/null)" = "{{.PKG}} $(go env GOVERSION)"
+    cmds:
+      - GOBIN="{{.BIN}}" GOFLAGS=-mod=mod go install {{.PKG}}
+      - echo "{{.PKG}} $(go env GOVERSION)" > "{{.BIN}}/.{{.NAME}}.version"
+
+  # Reachable vulnerabilities (a finding whose trace reaches a function).
+  # Vars: BIN, PKGS (default ./...), BASE.
+  go:
+    requires:
+      vars: [BIN]
+    deps:
+      - task: install
+        vars: {BIN: '{{.BIN}}', NAME: govulncheck, PKG: '{{.GOVULNCHECK_PKG}}'}
+    vars:
+      PKGS: '{{.PKGS | default "./..."}}'
+      REF: '{{if hasKey . "BASE"}}{{.BASE}}{{else}}{{.MERGE_BASE}}{{end}}'
+    cmds:
+      - |
+        set -euo pipefail
+        tmp="$(mktemp -d)"
+        trap 'git worktree remove --force "${tmp}/base" 2>/dev/null || true; rm -rf "${tmp}"' EXIT
+        "{{.BIN}}/govulncheck" -format json {{.PKGS}} > "${tmp}/head.json" || true
+        : > "${tmp}/base.json"
+        if [ -n "{{.REF}}" ]; then
+          git worktree add -q --detach "${tmp}/base" "{{.REF}}"
+          (cd "${tmp}/base" && "{{.BIN}}/govulncheck" -format json {{.PKGS}} > "${tmp}/base.json" 2>/dev/null) || true
+        fi
+        python3 -I - "${tmp}/base.json" "${tmp}/head.json" "{{.REF}}" <<'EOF'
+        import json, sys
+        def reach(path):
+            text, dec, i, out, names = open(path).read(), json.JSONDecoder(), 0, set(), {}
+            while i < len(text):
+                if text[i].isspace():
+                    i += 1
+                    continue
+                obj, i = dec.raw_decode(text, i)
+                if "osv" in obj:
+                    names[obj["osv"]["id"]] = obj["osv"].get("summary", "")
+                f = obj.get("finding")
+                if f and f.get("trace") and f["trace"][0].get("function"):
+                    out.add(f["osv"])
+            return {v: names.get(v, "") for v in out}
+        base, head = reach(sys.argv[1]), reach(sys.argv[2])
+        new = {k: v for k, v in sorted(head.items()) if k not in base}
+        what = "new against " + sys.argv[3][:12] if sys.argv[3] else "in all"
+        for k, v in new.items():
+            print(f"{k}: {v} (https://pkg.go.dev/vuln/{k})")
+        print(f"govulncheck: {len(head)} reachable, {len(new)} {what}")
+        sys.exit(1 if new else 0)
+        EOF
+
+  # Known-vulnerable packages in committed lockfiles of other ecosystems.
+  # Vars: BIN, BASE.
+  lockfiles:
+    requires:
+      vars: [BIN]
+    deps:
+      - task: install
+        vars: {BIN: '{{.BIN}}', NAME: osv-scanner, PKG: '{{.OSV_SCANNER_PKG}}'}
+    vars:
+      REF: '{{if hasKey . "BASE"}}{{.BASE}}{{else}}{{.MERGE_BASE}}{{end}}'
+    cmds:
+      - |
+        set -euo pipefail
+        tmp="$(mktemp -d)"
+        trap 'git worktree remove --force "${tmp}/base" 2>/dev/null || true; rm -rf "${tmp}"' EXIT
+        scan() {
+          set -- "$1" "$2" $(git -C "$1" ls-files | grep -E '{{.LOCKFILES}}' | sed 's/^/-L /' || true)
+          dir="$1" out="$2"; shift 2
+          : > "${out}"
+          [ $# -gt 0 ] || return 0
+          rc=0
+          (cd "${dir}" && "{{.BIN}}/osv-scanner" scan source --format json "$@" > "${out}" 2>/dev/null) || rc=$?
+          if [ "${rc}" -gt 1 ]; then echo "osv-scanner failed (exit ${rc}) in ${dir}"; exit 2; fi
+        }
+        scan . "${tmp}/head.json"
+        if [ ! -s "${tmp}/head.json" ]; then echo "osv-scanner: no lockfiles of other ecosystems"; exit 0; fi
+        : > "${tmp}/base.json"
+        if [ -n "{{.REF}}" ]; then
+          git worktree add -q --detach "${tmp}/base" "{{.REF}}"
+          scan "${tmp}/base" "${tmp}/base.json"
+        fi
+        python3 -I - "${tmp}/base.json" "${tmp}/head.json" "{{.REF}}" <<'EOF'
+        import json, sys
+        def found(path):
+            text = open(path).read()
+            out = {}
+            if not text.strip():
+                return out
+            for r in json.loads(text).get("results") or []:
+                for p in r.get("packages") or []:
+                    pkg = p["package"]
+                    groups = p.get("groups") or [{"ids": [v["id"]]} for v in p.get("vulnerabilities") or []]
+                    for g in groups:
+                        vid = sorted(g["ids"])[0]
+                        out[f"{pkg.get('ecosystem', '')}/{pkg['name']} {vid}"] = pkg.get("version", "")
+            return out
+        base, head = found(sys.argv[1]), found(sys.argv[2])
+        new = {k: v for k, v in sorted(head.items()) if k not in base}
+        what = "new against " + sys.argv[3][:12] if sys.argv[3] else "in all"
+        for k, v in new.items():
+            print(f"{k} (version {v})")
+        print(f"osv-scanner: {len(head)} findings, {len(new)} {what}")
+        sys.exit(1 if new else 0)
+        EOF

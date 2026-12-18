@@ -17,11 +17,12 @@ tree, so a pull request cannot change the rules it is judged by.
   gate.py redact    --file FILE [--redact-env NAME...]   (in place)
   gate.py siblings  --diff FILE --root HEAD_CHECKOUT      -> JSON (calls gh api)
   gate.py vulns     --base FILE --head FILE    (govulncheck -format json)
+  gate.py osv       --base FILE --head FILE    (osv-scanner --format json)
   gate.py comment   --sha SHA --verdict FILE --classify FILE
                     [--first-pass FILE] [--run-url URL]   -> Markdown
   gate.py offload   --statuses FILE --sha SHA [--context offload/ci]
 
-Each prints one JSON object on stdout. `verdict`, `live`, `vulns` and `offload` exit 0
+Each prints one JSON object on stdout. `verdict`, `live`, `vulns`, `osv` and `offload` exit 0
 when the gate passes, 1 when it does not, and 2 on bad input. Bad input never passes.
 """
 from __future__ import annotations
@@ -1055,6 +1056,37 @@ def new_vulns(base: dict[str, str], head: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in head.items() if k not in base}
 
 
+# --- osv-scanner: known-vulnerable lockfile packages a pull request adds -----
+
+def osv_findings(text: str) -> dict[str, dict]:
+    """osv-scanner --format json output -> one entry per vulnerability and
+    package, keyed "<ecosystem>/<package> <id>". The id is the first of each
+    group's ids, so the aliases of one advisory count once. The key holds no
+    path or version: the base is scanned in another directory, and a bump
+    that leaves a package vulnerable to the same advisory adds nothing.
+    Empty text (no lockfile, no base) is no findings."""
+    if not text.strip():
+        return {}
+    doc = json.loads(text)
+    out: dict[str, dict] = {}
+    for r in doc.get("results") or []:
+        path = (r.get("source") or {}).get("path", "")
+        if os.path.isabs(path):
+            path = os.path.relpath(path)
+        for p in r.get("packages") or []:
+            pkg = p["package"]
+            groups = p.get("groups") or [{"ids": [v["id"]]} for v in p.get("vulnerabilities") or []]
+            for g in groups:
+                vid = sorted(g["ids"])[0]
+                key = f"{pkg.get('ecosystem', '')}/{pkg['name']} {vid}"
+                e = out.setdefault(key, {"id": vid, "package": pkg["name"], "ecosystem": pkg.get("ecosystem", ""),
+                                         "version": pkg.get("version", ""), "aliases": sorted(g.get("aliases") or g["ids"]),
+                                         "severity": g.get("max_severity", ""), "lockfiles": []})
+                if path and path not in e["lockfiles"]:
+                    e["lockfiles"].append(path)
+    return dict(sorted(out.items()))
+
+
 # --- The pull request comment -------------------------------------------------
 
 COMMENT_MARKER = "<!-- hfl-krm-review -->"
@@ -1178,6 +1210,9 @@ def main(argv=None) -> int:
     a.add_argument("--file", required=True)
     a.add_argument("--redact-env", nargs="*", default=[])
     a = sub.add_parser("vulns")
+    a.add_argument("--base", required=True)
+    a.add_argument("--head", required=True)
+    a = sub.add_parser("osv")
     a.add_argument("--base", required=True)
     a.add_argument("--head", required=True)
     a = sub.add_parser("comment")
@@ -1314,6 +1349,14 @@ def main(argv=None) -> int:
                 base = reachable_vulns(fh.read())
             with open(args.head, encoding="utf-8") as fh:
                 head = reachable_vulns(fh.read())
+            added = new_vulns(base, head)
+            print(json.dumps({"base": len(base), "head": len(head), "new": added}))
+            return 1 if added else 0
+        if args.cmd == "osv":
+            with open(args.base, encoding="utf-8") as fh:
+                base = osv_findings(fh.read())
+            with open(args.head, encoding="utf-8") as fh:
+                head = osv_findings(fh.read())
             added = new_vulns(base, head)
             print(json.dumps({"base": len(base), "head": len(head), "new": added}))
             return 1 if added else 0
