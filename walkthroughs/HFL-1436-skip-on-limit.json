@@ -1,0 +1,47 @@
+{
+  "summary": "krm-review.yml and ci/krm/gate.py skip the hfl/security-review check instead of failing when the only error is a subscription usage limit or a low API credit balance. gate.py returns state=success with description 'skipped: no model credential (resets <time>)' and skipped=true; post writes state=skipped to verdict-record/verdict.json so live cloud runs still require a real review, posts the single review comment without a /ok-to-test-live command, and adds the needs-model-review label (creating it if missing). Any other error (auth, rate limit, timeout, job failure, malformed output) still fails. Both krm-review.yml and the caller template ci/krm/callers/hfl-review.yml add issues: write for label creation.",
+  "primer": {
+    "question": "How should krm-review.yml (hfl/security-review) behave when no model credential works due to a usage limit or low credit balance?",
+    "use_cases": [
+      {
+        "name": "A KRM extension PR runs krm-review while the Claude subscription is at its weekly limit",
+        "teams": ["High Five Labs engineering"],
+        "resources": ["highfivelabs/krm-ci", ".github/workflows/krm-review.yml", "ci/krm/gate.py"],
+        "decided": [
+          "The hfl/security-review commit status reports success with description 'skipped: no model credential (resets <time>)'.",
+          "One review comment is posted with the skip note and without a /ok-to-test-live command, and the PR gets the needs-model-review label.",
+          "verdict-record/verdict.json records state=skipped so /ok-to-test-live still refuses live cloud runs without a real security review.",
+          "Any non-limit error still fails with state=error."
+        ],
+        "open_rows": []
+      }
+    ]
+  },
+  "decisions": [
+    {
+      "title": "Skip only usage limit and credit balance errors; keep transient 429 and all other errors failing",
+      "eli5": "If the AI account is out of weekly quota or API credits, the status check turns green with a skip note and labels the PR for later review. Every other error (bad login, overload, timeout, or job failure) still turns red.",
+      "rationale": "Decided by Brandon, 2026-12-18 (HFL-1436): PRs are judged on the test suite while no model credential works, without masking authentication, sandbox, or infrastructure failures.",
+      "example": "Claude returns 'You've hit your weekly limit · resets 3am (America/Chicago)': hfl/security-review posts state=success with description 'skipped: no model credential (resets 3am (America/Chicago))' and adds needs-model-review. Claude returns 'Not logged in' or HTTP 429 without a usage limit message: hfl/security-review posts state=error."
+    },
+    {
+      "title": "Keep verdict-record/verdict.json as skipped so /ok-to-test-live never runs on an unreviewed PR",
+      "eli5": "Skipping the model review lets a PR merge on its unit tests, but it does not unlock live cloud tests that use real cloud credentials.",
+      "rationale": "krm-live.yml trusts the verdict-record artifact (requiring state=success) before running PR code with cloud credentials. Recording state=skipped in the artifact preserves the live-test security boundary while still letting the commit status pass.",
+      "example": "A PR with a skipped review has commit status hfl/security-review=success, but commenting /ok-to-test-live is refused because verdict.json says state=skipped."
+    },
+    {
+      "title": "Grant issues: write on post and the hfl-review caller template for label management",
+      "eli5": "GitHub requires the issues write permission to create the needs-model-review label if a repository does not have it yet.",
+      "rationale": "A reusable workflow cannot request permissions absent from its caller. Adding issues: write to both post in krm-review.yml and ci/krm/callers/hfl-review.yml lets post create and apply needs-model-review on skip and remove it once a review completes.",
+      "example": "When a KRM repo syncs to the next krm-ci release, its hfl-review.yml grants issues: write and post creates needs-model-review if missing."
+    }
+  ],
+  "risks": [
+    "Permissions: .github/workflows/krm-review.yml (post job) and ci/krm/callers/hfl-review.yml gain issues: write alongside pull-requests: write and statuses: write. post runs no model and executes no pull request code.",
+    "Secrets: no new secrets are added or passed to post. Only the redacted error message and validated reset time reach the status and comment.",
+    "Live-test boundary: verdict-record/verdict.json writes state=skipped on skip, so a skipped review cannot authorize /ok-to-test-live against cloud credentials.",
+    "Caller compatibility: repositories must sync the updated hfl-review.yml caller (with issues: write) when bumping their krm-ci pin."
+  ],
+  "questions": []
+}

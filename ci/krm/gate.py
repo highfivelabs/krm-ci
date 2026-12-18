@@ -196,11 +196,12 @@ class Verdict:
     description: str  # <= 140 chars, for the commit status
     reasons: list[str]
     review: dict  # the redacted review, for the comment
-    # Why a run that did not complete stopped, for the comment (error only):
+    # Why a run that did not complete stopped, for the comment (error or skipped):
     # a RUN_FAILURES key, Claude Code's own message, and what to do next.
     cause: str = ""
     message: str = ""
     next_step: str = ""
+    skipped: bool = False
 
 
 # Why a review run stops before it has a verdict: (what happened, for the
@@ -213,6 +214,8 @@ RUN_FAILURES = {
              "ignores the token). `/review` again won't help until one of those changes."),
     "limit": ("the subscription's usage limit was reached",
               "Comment `/review` again once the limit resets."),
+    "credential_limit": ("no model credential was available (usage limit or low credit)",
+                         "Comment `/review` again once the limit resets or credit is restored."),
     "overloaded": ("the Claude API was unavailable",
                    "Comment `/review` again in a few minutes."),
     "budget": ("the review hit its spending cap",
@@ -284,8 +287,30 @@ def credential_policy(provider: str, auth: str, env: dict) -> str:
     return f"unknown provider {provider[:40]!r}"
 
 _AUTH = re.compile(r"not logged in|/login|invalid api key|oauth|authenticat|unauthori[sz]ed|invalid.*credential", re.I)
-_LIMIT = re.compile(r"usage limit|rate.?limit|limit reached|too many requests|out of (?:extra )?usage", re.I)
+_USAGE_OR_CREDIT = re.compile(
+    r"usage limit|usage_limit_reached|hit your (?:\w+ )?limit|out of (?:extra )?usage|credit balance is too low",
+    re.I,
+)
+_LIMIT = re.compile(r"rate.?limit|limit reached|too many requests", re.I)
 _OVERLOADED = re.compile(r"overloaded|internal server error|service unavailable|bad gateway|ECONNRESET|ETIMEDOUT", re.I)
+_RESET = re.compile(r"\bresets?\s+(?:at\s+|on\s+|in\s+)?([A-Za-z0-9][A-Za-z0-9 :,/()+_-]{0,47})")
+
+
+def _reset_time(text: str) -> str:
+    m = _RESET.search(text or "")
+    if not m:
+        return ""
+    value = m.group(1).strip(" ,")
+    if any(len(word) >= 16 for word in re.findall(r"[A-Za-z0-9_-]+", value)):
+        return ""
+    return value
+
+
+def _skip_description(text: str) -> str:
+    when = _reset_time(text)
+    if when:
+        return f"skipped: no model credential (resets {when})"
+    return "skipped: no model credential"
 
 
 def classify_run_failure(claude_result, exit_code: int | None = None, job_result: str = "") -> str:
@@ -303,8 +328,11 @@ def classify_run_failure(claude_result, exit_code: int | None = None, job_result
     status = claude_result.get("api_error_status")
     status = status if isinstance(status, int) else 0
     msg = str(claude_result.get("result") or "")
+    api_error = str(claude_result.get("api_error") or "")
     if status in (401, 403) or _AUTH.search(msg):
         return "auth"
+    if not job_failed and (_USAGE_OR_CREDIT.search(msg) or api_error == "usage_limit_reached"):
+        return "credential_limit"
     if status == 429 or _LIMIT.search(msg):
         return "limit"
     if status >= 500 or _OVERLOADED.search(msg):
@@ -361,6 +389,10 @@ def _run_failure(claude_result, exit_code, job_result, c: Classification, secret
         next_step = (f"This pull request changes `{REVIEW_WORKFLOW}`, but `/review` runs the default branch's copy, "
                      "so the change can't fix its own review. A maintainer reads the change and merges it without "
                      "this review; `/review` works on other pull requests once it lands.")
+    if cause == "credential_limit":
+        desc = _skip_description(message)
+        return Verdict(True, "success", desc[:140], [], {},
+                       cause=cause, message=message, next_step=next_step, skipped=True)
     return Verdict(False, "error", f"Security review did not complete: {what}"[:140], [what], {},
                    cause=cause, message=message, next_step=next_step)
 
@@ -1104,11 +1136,12 @@ def _safe(text) -> str:
 
 def render_comment(sha: str, verdict: dict, first_pass: dict | None, classification: dict, run_url: str) -> str:
     v = verdict
-    icon = {"success": "✅", "failure": "⛔", "error": "⚠️"}.get(v.get("state"), "⚠️")
+    skipped = bool(v.get("skipped"))
+    icon = "⏭️" if skipped else {"success": "✅", "failure": "⛔", "error": "⚠️"}.get(v.get("state"), "⚠️")
     lines = [COMMENT_MARKER, f"### {icon} Automated review of `{sha[:12]}`", ""]
     lines.append(f"**Security review** (`{REVIEW_CONTEXT}`): {_safe(v.get('description'))}")
     state = v.get("state")
-    if state == "error" and v.get("cause"):
+    if (state == "error" or skipped) and v.get("cause"):
         if v.get("message"):
             lines += ["", "Reviewer diagnostic:", "", "> " + _safe(v["message"]).replace("\n", "\n> ")]
         lines += ["", f"**Next:** {_safe(v.get('next_step'))} [Run]({run_url})"]
