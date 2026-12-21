@@ -27,7 +27,7 @@ out="$(mktemp -d)"
 trap 'rm -rf "${out}"' EXIT
 ci/krm/sync.py --ref "$(git rev-parse HEAD)" --out "${out}" >/dev/null
 
-shellcheck hack/*.sh ci/krm/*.sh ci/krm/review/*.sh
+shellcheck hack/*.sh hack/ci/*.sh ci/krm/*.sh ci/krm/review/*.sh
 actionlint
 # The online audits (impostor commits, known-vulnerable actions) need
 # GH_TOKEN; without it zizmor runs the offline ones.
