@@ -167,7 +167,7 @@ jobs:
           rm -rf .hfl-ci
       # ram and threads leave the runner's agent room: a CodeQL that takes
       # all 16 GB gets the runner killed ("lost communication").
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: go
           build-mode: ${{ inputs.codeql-build != '' && 'manual' || 'autobuild' }}
@@ -182,7 +182,7 @@ jobs:
           # -mod=mod may add or move requirements; show any drift from the
           # real build's go.mod (codeql-outside's own edits included).
           git diff --stat -- go.mod go.sum
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           ram: 12288
           threads: 4
@@ -204,6 +204,6 @@ jobs:
           results_file: scorecard.sarif
           results_format: sarif
           publish_results: true
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: scorecard.sarif
