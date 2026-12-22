@@ -193,7 +193,7 @@ token. Nothing in the workflow asks for more.
 | `lint` | actionlint; zizmor (online: impostor commits, ref confusion); gofmt; golangci-lint (the repository's config or the baseline's, `--new-from-merge-base`); gitleaks over the PR's commits; govulncheck on base and head; dependency review (public repositories) | any finding in what the PR changes (on a push to `main`, in the commits pushed); a reachable vulnerability that is new in the PR's head or the push |
 | `test` | no MPL, GPL, AGPL, LGPL, SSPL or BUSL licence header in the repository's own files (`taskfiles/licenses.yml`); the repository's hermetic check; every Go module linked into `licenses_packages` under an accepted licence (on a push, or a PR that changes `go.mod`); "the working tree is clean" | a copyleft or source-available header; a module outside the accepted set and not reviewed in `.licenses-allow.txt`; failure or drift |
 | `e2e` | kind end to end, if the repository has one | failure |
-| `plan` | whether `lint`, `test` and `e2e` run (a prose-only pull request skips all three; the offload gate's status skips `test` and `e2e`), and `test`'s shards | an unreadable `test_shards` |
+| `plan` | whether `lint`, `test`, `e2e` and `duplication-guard` run (a prose-only pull request skips all four; the offload gate's status skips `test` and `e2e`), and `test`'s shards | an unreadable `test_shards` |
 | `ci` | the gatekeeper | anything above failed or was cancelled (skipped is fine) |
 
 **The offload gate stands in for `test` and `e2e` (HFL-728).** The operator
@@ -220,9 +220,9 @@ turns this off for a repository. The operator profile has it off since
 HFL-818: those repositories are public and a full check fits GitHub's free
 runner (32 to 56 minutes), so their pre-push gate is opt-in.
 
-**Prose-only pull requests skip `lint`, `test` and `e2e` (HFL-805).** When
+**Prose-only pull requests skip every check (HFL-805, HFL-1546).** When
 every file a pull request changes is prose no check reads, `plan` says so and
-the three jobs are skipped; `ci` still reports, and passes, so a ruleset that
+`lint`, `test`, `e2e` and `duplication-guard` are skipped; `ci` still reports, and passes, so a ruleset that
 requires `ci` is satisfied. Prose is a fixed list in krm-ci (`gate.py`
 `PROSE`): the agent files (`AGENTS.md`, `CLAUDE.md`, at any depth),
 `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`,
@@ -233,7 +233,9 @@ are prose. `plan` lists the files with GitHub's compare of the base and
 head, which needs only `contents: read`; 300 files or more (compare's limit)
 or any failure to list them means everything runs. The rule is krm-ci's at
 `ci-ref`, never the pull request's. Pushes to `main` and merge queues always
-run everything.
+run everything. A team-rules sync pull request changes only the root
+`AGENTS.md` and `CLAUDE.md`, so it is always prose: only `plan` and `ci` run.
+Its review status is a separate, stricter decision (section 5, HFL-1408).
 
 **Shards.** `test_shards = N` (1 to 16) runs `test` as N jobs, `test (1)`
 to `test (N)`. Each job's check command gets `KRM_SHARD` (1-based) and
@@ -335,6 +337,9 @@ in place on every run.
   the merge base. Anything else, including a person's push to that branch,
   is reviewed as before. This status carries no `hfl-review-verdict`, so it
   never admits a live run.
+  A re-run replays the event with the krm-ci pin it first ran at, so it
+  doesn't pick up a newer gate. A sync pull request left waiting by an old
+  pin gets its status on the App's next push to it.
 - A command comment (`/review`, `/ok-to-test-live`) is answered on the
   pull request. It gets 👀 when its run starts, then 👍, 👎 or 😕 for the
   outcome. It also gets one reply that quotes and links it. The run edits

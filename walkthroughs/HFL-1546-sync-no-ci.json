@@ -1,0 +1,122 @@
+{
+  "summary": "Team-rules sync pull requests get no model review and run no CI beyond the two jobs that decide and report. The review half was merged in HFL-1408 but never released, so every repository still pins v1.9.0 without it. This pull request closes the last CI gap (duplication-guard ignored the skip), pins the security properties with tests, and cuts v1.10.0 so the repositories receive both.",
+  "primer": {
+    "question": "How do sync pull requests pass every check at once, without loosening what the security review lets through?",
+    "use_cases": [
+      {
+        "name": "The sync updates the rules block in a KRM repository",
+        "teams": [
+          "High Five Labs engineering"
+        ],
+        "resources": [
+          "AGENTS.md",
+          "CLAUDE.md",
+          "krm-review.yml",
+          "krm-ci.yml"
+        ],
+        "decided": [
+          "gate.py decide_sync, unchanged since HFL-1408, decides hfl/security-review.",
+          "plan and ci are the only CI jobs that run; ci is the required check.",
+          "The change reaches repositories as release v1.10.0 and its pin-move pull requests."
+        ],
+        "open_rows": [
+          "Q1"
+        ]
+      },
+      {
+        "name": "Anyone else edits an agent file, or pushes to the sync branch",
+        "teams": [
+          "High Five Labs engineering",
+          "outside contributors"
+        ],
+        "resources": [
+          "hfl/security-review"
+        ],
+        "decided": [
+          "The review takes the ordinary path: a person as author, sender or commit author, another branch, a fork, another file, or a line outside the markers."
+        ],
+        "open_rows": []
+      }
+    ]
+  },
+  "decisions": [
+    {
+      "title": "The review recognition stays exactly as it is",
+      "rationale": "The rule already checks the App by login, type and user id as author and sender, the branch, every commit's author, the files and the text outside the markers. Run against the 18 sync pull requests open on 2026-12-22, it accepts all 18, so nothing needs loosening.",
+      "example": "The App pushes a new block to a repository's sync branch: success at once. A person marks the same pull request ready: that event is a person's, so it waits for /review.",
+      "eli5": "The lock already fits the key. We are handing out the lock, not changing it."
+    },
+    {
+      "title": "duplication-guard obeys the same skip as lint, test and e2e",
+      "rationale": "It was the one job that did not wait for plan, so a repository that sets a duplication command ran it on prose. It compares API inventories, which prose cannot change.",
+      "example": "In config-connector-extensions, a sync pull request used to build and run the guard; now it is skipped and ci passes.",
+      "eli5": "Three of the four checkers already went home when only the notice board changed. Now the fourth does too.",
+      "artifacts": [
+        {
+          "kind": "before_after",
+          "language": "yaml",
+          "title": "krm-ci.yml",
+          "before": "duplication-guard:\n  if: inputs.duplication-command != ''",
+          "after": "duplication-guard:\n  needs: plan\n  if: inputs.duplication-command != '' && needs.plan.outputs.prose != 'true'"
+        }
+      ]
+    },
+    {
+      "title": "Tests hold the privileged job's shape",
+      "rationale": "The admit job runs on pull_request_target and can post a status. The suite now fails if it checks out anything but krm-ci, gains a secret or permission, posts success anywhere but behind the gate's answer, or names a different App or branch than gate.py.",
+      "example": "Someone adds a checkout of the pull request's head to admit: test_admit_checks_out_only_krm_ci fails in CI.",
+      "eli5": "An alarm rings if anyone rearranges the room where the stamp is kept."
+    },
+    {
+      "title": "Release v1.10.0 in this pull request",
+      "rationale": "Repositories pin krm-ci by commit, so nothing on main reaches them until a release. Merging this tags it and opens the pin-move pull requests. The release also carries the unreleased osv-scanner step, the licence-step fix and the skipped review on a usage limit.",
+      "example": "Merging this pull request tags v1.10.0; each repository gets a pin-move pull request that runs the new baseline in its own CI.",
+      "eli5": "The fix sat on the shelf. This ships it."
+    }
+  ],
+  "risks": [
+    "Secrets and permissions: none added. The admit job keeps pull-requests read and statuses write, and holds no secret.",
+    "No pull_request_target job gains a checkout. The one checkout of a pull request's head stays in the review job, read only, which a sync pull request never reaches.",
+    "duplication-guard is now also skipped for a person's prose-only pull request (Q1). The security review of that pull request is unchanged.",
+    "A re-run replays the old pin, so it cannot turn a waiting pull request green; the App's next push does."
+  ],
+  "questions": [
+    {
+      "id": "Q1",
+      "text": "Should CI skip its jobs by the existing prose rule, or only for a recognised sync?",
+      "context": "lint, test and e2e already skip for any pull request that changes only prose, whoever opens it. Every sync pull request is prose, so the same rule covers it.",
+      "eli5": "One sign on the door already says closed when only notices changed. We can use that sign for the last room, or hang a second one just for the robot.",
+      "recommendation": "A",
+      "why": "Skipping CI on prose grants nothing, so identity adds no safety there. It serves object-level simplicity: one skip rule, no new input, output or permission.",
+      "options": [
+        {
+          "letter": "A",
+          "text": "The prose rule, for every job",
+          "case": "One rule, already in use for three of the four jobs.",
+          "detail": "duplication-guard waits for plan and skips on its prose output. Built in this pull request.",
+          "pros": [
+            "No new concept or permission",
+            "A person's AGENTS.md change skips the guard too, which reads none of it"
+          ],
+          "cons": [
+            "The skip is wider than the sync"
+          ]
+        },
+        {
+          "letter": "B",
+          "text": "A sync output from decide_sync",
+          "case": "The skip applies to exactly the pull requests the review recognises.",
+          "detail": "plan would fetch the commits, files and both texts and run decide_sync, and only duplication-guard would read the result, since the other jobs skip on prose already.",
+          "pros": [
+            "CI and the review use the same recognition"
+          ],
+          "cons": [
+            "A second skip rule beside prose",
+            "More API calls, and commit authors to read, in every repository's CI",
+            "Changes the outcome for one job in one repository"
+          ]
+        }
+      ]
+    }
+  ]
+}

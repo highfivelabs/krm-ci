@@ -1,17 +1,25 @@
 # Copyright 2026 High Five Labs
 # SPDX-License-Identifier: Apache-2.0
-"""The review job reads the pull request's head and never runs it (HFL-1007).
+"""What the reusable workflows' text must keep true.
+
+The review job reads the pull request's head and never runs it (HFL-1007).
 
 krm-review.yml runs on pull_request_target with the repository's secrets, and
 checks out a fork's head with allow-unsafe-pr-checkout. That is safe only while
 nothing in the checkout is executed. These checks read the workflow's text, so
-a change that would run the head fails CI instead of shipping.
+a change that would run the head fails CI instead of shipping. The team-rules
+sync's way past the review and past CI's jobs is held here too (HFL-1546).
 """
 import re
+import sys
 import unittest
 from pathlib import Path
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/krm-review.yml"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate  # noqa: E402
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
+WORKFLOW = WORKFLOWS / "krm-review.yml"
 
 # Commands that build, install or run what is in the working directory.
 RUNS_CHECKOUT = re.compile(
@@ -119,6 +127,70 @@ class ReviewReadsThePullRequestOnly(unittest.TestCase):
                      'bash -c true', 'timeout 12m python3 -I "${k}/openai_review.py" .',
                      "python3 -I .hfl-ci/ci/krm/gate.py admit", ".hfl-ci/ci/krm/tools.sh gitleaks", "jq -s . > out.json"]:
             self.assertIsNone(runs_checkout(code), code)
+
+
+def jobs(text):
+    """Each job's text by name, from the two-space keys under jobs:."""
+    parts = re.split(r"^  ([a-z][a-z0-9-]*):\n", text.split("\njobs:\n", 1)[1], flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+class SyncPassesWithoutAReview(unittest.TestCase):
+    """The admit job, which posts a team-rules sync's success, reads the pull
+    request through the API only; gate.py makes the decision."""
+
+    def setUp(self):
+        self.jobs = jobs(WORKFLOW.read_text())
+        self.admit = self.jobs["admit"]
+
+    def test_admit_checks_out_only_krm_ci(self):
+        checkouts = [s for s in steps(self.admit) if "actions/checkout@" in s]
+        self.assertEqual(len(checkouts), 1)
+        self.assertIn("repository: highfivelabs/krm-ci\n", checkouts[0])
+        self.assertIn("ref: ${{ inputs.ci-ref }}\n", checkouts[0])
+        self.assertIn("persist-credentials: false", checkouts[0])
+        self.assertNotRegex(self.admit, r"\bgit (?:clone|fetch|checkout)\b|gh pr checkout|gh repo clone")
+
+    def test_admit_holds_no_secret_and_two_permissions(self):
+        self.assertNotIn("secrets.", self.admit)
+        block = re.search(r"^    permissions:\n((?:      .*\n)+)", self.admit, re.M).group(1)
+        self.assertEqual(block.split(), ["pull-requests:", "read", "statuses:", "write"])
+
+    def test_success_comes_only_from_the_gate(self):
+        self.assertEqual(self.admit.count("state=success"), 1)
+        branch = re.search(r'if jq -e \.sync "\$\{t\}/admit\.json" > /dev/null; then\n(.*?)\n          fi\n',
+                           self.admit, re.S).group(1)
+        self.assertIn("state=success", branch)
+        self.assertIn(f'description="{gate.SYNC_DESCRIPTION}"', branch)
+        self.assertTrue(branch.rstrip().endswith("exit 0"))
+
+    def test_the_prefilter_names_the_gate_s_app_and_branch(self):
+        self.assertIn(f'== "{gate.SYNC_BOT} {gate.SYNC_BRANCH}" ]]', self.admit)
+
+    def test_the_model_runs_only_when_admitted(self):
+        self.assertIn("    if: needs.admit.outputs.run == 'true'\n", self.jobs["review"])
+
+
+class ProseSkipsEveryJob(unittest.TestCase):
+    """A prose-only pull request, which every team-rules sync is, runs only
+    plan and ci; the required ci status still reports."""
+
+    def setUp(self):
+        self.jobs = jobs((WORKFLOWS / "krm-ci.yml").read_text())
+
+    def test_every_other_job_waits_for_plan_and_skips(self):
+        for name, text in self.jobs.items():
+            if name in ("plan", "ci"):
+                continue
+            self.assertIn("    needs: plan\n", text, name)
+            self.assertRegex(text, r"(?m)^    if: (?:[^|\n]* && )?needs\.plan\.outputs\.(?:prose|gated) != 'true'$", name)
+        self.assertRegex(self.jobs["plan"], r"gated: \$\{\{[^\n]*steps\.prose\.outputs\.prose == 'true'")
+
+    def test_ci_reports_on_every_job(self):
+        ci = self.jobs["ci"]
+        self.assertIn("    if: always()\n", ci)
+        needs = re.search(r"needs: \[([^\]]*)\]", ci).group(1).split(", ")
+        self.assertEqual(sorted(needs), sorted(set(self.jobs) - {"ci"}))
 
 
 if __name__ == "__main__":
