@@ -13,6 +13,8 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-22
+
 ### Fixed
 
 - The linked-modules licence step judges a push on before..after, as a pull
@@ -41,6 +43,12 @@ repository (docs/krm-ci.md, "How a change ships").
   pushed by the `highfivelabs-factory[bot]` App on `hfl/workspace-agent-rules`,
   with every commit the App's; anything else is reviewed as before. A live
   run still can't use this status: it carries no `hfl-review-verdict`.
+- `duplication-guard` is skipped on a prose-only pull request, as `lint`,
+  `test` and `e2e` already were, so a team-rules sync pull request runs only
+  `plan` and `ci`, and the required `ci` check passes at once (HFL-1546).
+- A security review that can't run because the model credential hit its usage
+  limit or is out of credit reports `hfl/security-review` as skipped
+  (success, with the reset time when known) instead of an error (HFL-1436).
 
 ## [1.9.0] - 2026-12-09
 

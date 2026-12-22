@@ -694,6 +694,18 @@ class Sync(unittest.TestCase):
         self.assertOrdinary(self.admit(head_repo="someone/fork"))
         self.assertOrdinary(self.admit(files=[]))
 
+    def test_a_person_s_event_takes_the_ordinary_path(self):
+        # The same pull request, marked ready or reopened by a person.
+        for action in ("ready_for_review", "reopened"):
+            self.assertTrue(self.admit(action=action).sync)
+            self.assertOrdinary(self.admit(action=action, sender=HUMAN))
+
+    def test_a_sync_change_is_always_prose_to_ci(self):
+        # krm-ci.yml skips its jobs by decide_prose (HFL-1546).
+        files = [f(name, 1, 1) for name in gate.SYNC_FILES]
+        self.assertTrue(gate.decide_prose(files).prose)
+        self.assertFalse(gate.decide_prose(files + [f(".gitignore", 1, 0)]).prose)
+
     def test_without_the_change_today_s_path(self):
         pr = self.pr()
         d = gate.decide_admit(event_name="pull_request_target",

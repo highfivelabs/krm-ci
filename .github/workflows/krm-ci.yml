@@ -111,7 +111,7 @@ on:
         type: number
         default: 1
       prose-paths:
-        description: More files no check reads, as globs (comma- or newline-separated), on top of krm-ci's list (gate.py PROSE). A pull request that changes only these skips lint, test and e2e
+        description: More files no check reads, as globs (comma- or newline-separated), on top of krm-ci's list (gate.py PROSE). A pull request that changes only these skips lint, test, e2e and duplication-guard
         type: string
         default: ""
       trust-offload-status:
@@ -355,7 +355,8 @@ jobs:
       statuses: read
     outputs:
       # test and e2e are skipped when either the offload gate ran them or
-      # the pull request is prose only; lint only for prose.
+      # the pull request is prose only; lint and duplication-guard only for
+      # prose.
       gated: ${{ steps.offload.outputs.gated == 'true' || steps.prose.outputs.prose == 'true' }}
       prose: ${{ steps.prose.outputs.prose == 'true' }}
       shards: ${{ steps.shards.outputs.shards }}
@@ -379,7 +380,8 @@ jobs:
           sparse-checkout: ci/krm
           persist-credentials: false
       # A pull request that changes only prose no check reads (gate.py
-      # PROSE, plus prose-paths) skips lint, test and e2e; ci still reports.
+      # PROSE, plus prose-paths) skips every job but this one and ci, which
+      # still reports. A team-rules sync (gate.py decide_sync) is always one.
       # The rule is krm-ci's, never the pull request's. The file list comes
       # from compare (contents: read; the pull request files endpoint needs
       # pull-requests: read, which callers don't grant). Any failure to read
@@ -404,9 +406,9 @@ jobs:
           reason="$(jq -r '.reason // empty' <<<"${d}" 2>/dev/null || true)"
           echo "prose=${prose}" >> "${GITHUB_OUTPUT}"
           if [[ "${prose}" == true ]]; then
-            echo "lint, test and e2e skipped: ${reason}" | tee -a "${GITHUB_STEP_SUMMARY}"
+            echo "lint, test, e2e and duplication-guard skipped: ${reason}" | tee -a "${GITHUB_STEP_SUMMARY}"
           else
-            echo "lint, test and e2e run: ${reason:-could not list the changed files}"
+            echo "lint, test, e2e and duplication-guard run: ${reason:-could not list the changed files}"
           fi
       # The rule is krm-ci's (gate.py, at ci-ref), never the pull request's.
       # Any failure to read the statuses means test and e2e run.
@@ -628,7 +630,8 @@ jobs:
           kubectl get events -A --sort-by=.lastTimestamp | tail -n 100 || true
 
   duplication-guard:
-    if: inputs.duplication-command != ''
+    needs: plan
+    if: inputs.duplication-command != '' && needs.plan.outputs.prose != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
