@@ -142,6 +142,32 @@ class Sync(unittest.TestCase):
             self.assertEqual(sync.main(["--ref", REF, "--repos-dir", d, "--only", "ack-extensions"]), 0)
             self.assertTrue(os.path.exists(os.path.join(wf, "hfl-live.yml")))
 
+    def test_lint_packages(self):
+        names = {r["name"]: r for r in self.repos}
+        ci = sync.OUTPUTS["hfl-ci.yml"]
+        aso = sync.outputs(names["aso-extensions"], REF)[ci]
+        self.assertIn("  lint-packages:\n", aso)
+        self.assertIn('pkgs="$(hack/ci/lint-packages.sh "${BASE}" "${HEAD}")"', aso)
+        self.assertIn("    needs: [lint-packages]\n", aso)
+        self.assertIn("go-packages: ${{ needs.lint-packages.outputs.go-packages }}\n", aso)
+        ack = sync.outputs(names["ack-extensions"], REF)[ci]
+        self.assertNotIn("lint-packages", ack)
+        self.assertNotIn("go-packages:", ack.replace("govulncheck-packages:", ""))
+
+    def test_hand_edited_caller_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            wf = os.path.join(d, "ack-extensions", ".github/workflows")
+            os.makedirs(wf)
+            path = os.path.join(wf, "hfl-ci.yml")
+            with open(path, "w") as fh:
+                fh.write("# Originally rendered by krm-ci, extended locally.\nname: hfl-ci\n")
+            argv = ["--ref", REF, "--repos-dir", d, "--only", "ack-extensions"]
+            self.assertEqual(sync.main(argv), 1)
+            with open(path) as fh:
+                self.assertIn("extended locally", fh.read())
+            # The repository's other callers are still written.
+            self.assertTrue(os.path.exists(os.path.join(wf, "hfl-review.yml")))
+
     def test_ref_must_be_sha(self):
         self.assertEqual(sync.main(["--ref", "main", "--out", "/nonexistent"]), 2)
         self.assertEqual(sync.main(["--out", "/nonexistent"]), 2)

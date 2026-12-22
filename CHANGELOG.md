@@ -13,6 +13,14 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Fixed
+
+- `krm:sync` no longer overwrites a caller workflow that was edited by hand
+  (one without its "Rendered by" header); it leaves the file and exits 1. The
+  changed-package lint job aso-extensions added by hand, which the v1.10.0
+  pin move dropped, is now rendered from `repos.toml` (`lint_packages`)
+  (HFL-1620).
+
 ## [1.10.0] - 2026-12-22
 
 ### Fixed

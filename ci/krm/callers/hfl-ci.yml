@@ -20,8 +20,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  krm:
-    uses: highfivelabs/krm-ci/.github/workflows/krm-ci.yml@@@{ci_ref} # @@{ci_tag}
+@@{lint_job}  krm:
+@@{lint_needs}    uses: highfivelabs/krm-ci/.github/workflows/krm-ci.yml@@@{ci_ref} # @@{ci_tag}
     permissions:
       contents: read
       statuses: read
@@ -37,7 +37,7 @@ jobs:
       timeout-minutes: @@{timeout}
       sibling-repo: @@{sibling}
       sibling-ref: @@{sibling_ref}
-      licenses-packages: @@{licenses_packages}
+@@{lint_with}      licenses-packages: @@{licenses_packages}
       govulncheck-packages: @@{licenses_packages}
       test-shards: @@{test_shards}
       trust-offload-status: @@{trust_offload}
