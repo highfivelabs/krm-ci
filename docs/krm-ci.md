@@ -157,6 +157,18 @@ repository by hand, or after a tag someone pushed themselves:
 `krm-pin-move` workflow with that tag (`gh workflow run krm-pin-move.yml -R
 highfivelabs/factory -f tag=vX.Y.Z`).
 
+**`sibling-ref` moves only in `repos.toml`, and only forward (HFL-1631).**
+Sync renders the profile's `sibling_ref` over whatever a repository's
+`hfl-ci.yml` pins, so a pin moved only in the repositories is undone by the
+next release. When the rendered commit does not descend from the one a
+repository pins, sync writes nothing there and exits 1, which stops
+factory's pin move before it opens any pull request. Order is read from the
+sibling's own history (a commits-only clone of the public repository), and a
+commit that can't be placed counts as backwards. To go back on purpose,
+first pin the older commit in the repository's `hfl-ci.yml` by pull request.
+A new `sibling_ref` also needs each repository's files regenerated: its
+pin-move pull request stays red until that commit is added.
+
 ### The contract a repository keeps
 
 The baseline runs the repository's own commands (`repos.toml`). They behave
