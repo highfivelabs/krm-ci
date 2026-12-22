@@ -12,6 +12,10 @@
 #   check, setup, e2e       commands run by krm-ci.yml (bash, in the checkout)
 #   free_disk, sibling,     see krm-ci.yml's inputs
 #   sibling_ref
+#   lint_packages           a script in the repository that prints the changed
+#                           Go packages between two commits (BASE HEAD); a
+#                           pull request lints only those, a push lints all
+#                           (HFL-1247). "" lints all everywhere
 #   live                    render hfl-live.yml at all (false until the repository's
 #                           live command and sweep keep the contract below)
 #   live_cloud              gcp | aws | azure | none (a local sandbox)
@@ -162,6 +166,9 @@ name = "aso-extensions"
 profile = "operator"
 licenses_packages = "./cmd/manager"
 live_cloud = "azure"
+# golangci-lint on ./... loads the whole upstream tree and exhausts the
+# runner; lint-weekly.yml there lints everything (HFL-1247).
+lint_packages = "hack/ci/lint-packages.sh"
 # hack/ci/codeql-build.sh builds only root-module packages with hand-written
 # Go files, stubbing generated pkg/controllers/arm_resources_gen.go and
 # building each hand-written apis/arm/*/customizations package separately so

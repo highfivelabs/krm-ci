@@ -112,6 +112,13 @@ together, so only sync moves them; Renovate's preset leaves
 `highfivelabs/krm-ci` alone. No repository changes without its own CI
 passing on the change.
 
+Sync overwrites a caller only if it carries its "Rendered by" header. A file
+without it was edited by hand: sync leaves it and exits 1, which stops the
+pin move until the change is in `repos.toml` or `ci/krm/callers/`. An edit
+that keeps the header is still overwritten. `lint_packages` (a script in the
+repository) adds a `lint-packages` job to `hfl-ci.yml`, so a pull request
+lints only its changed Go packages (aso-extensions, HFL-1247).
+
 ### How a change ships
 
 A change to the baseline is a krm-ci pull request that adds its line under

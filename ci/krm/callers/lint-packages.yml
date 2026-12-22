@@ -1,0 +1,38 @@
+  lint-packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      golangci: ${{ steps.select.outputs.golangci }}
+      go-packages: ${{ steps.select.outputs.go-packages }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT}" != "pull_request" ]]; then
+            echo "golangci=true" >> "${GITHUB_OUTPUT}"
+            echo "go-packages=./..." >> "${GITHUB_OUTPUT}"
+            echo "lint-packages: ${EVENT}; linting ./..."
+            exit 0
+          fi
+          pkgs="$(@@{lint_packages} "${BASE}" "${HEAD}")"
+          if [[ -z "${pkgs}" ]]; then
+            echo "golangci=false" >> "${GITHUB_OUTPUT}"
+            echo "go-packages=./..." >> "${GITHUB_OUTPUT}"
+            echo "lint-packages: no root-module Go packages changed; skipping golangci-lint"
+          else
+            echo "golangci=true" >> "${GITHUB_OUTPUT}"
+            echo "go-packages=${pkgs}" >> "${GITHUB_OUTPUT}"
+            echo "lint-packages: ${pkgs}"
+          fi
+

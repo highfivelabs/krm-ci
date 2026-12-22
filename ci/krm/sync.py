@@ -15,7 +15,9 @@ is resolved to its commit in this checkout (git rev-parse TAG^{commit});
 never moved; a pin move is a sync with a new tag, reviewed like any
 change.
 
-Writes .github/workflows/hfl-{ci,review,live,security}.yml. It deletes
+Writes .github/workflows/hfl-{ci,review,live,security}.yml. It overwrites one
+only if it carries the "Rendered by" header: a file without it was edited by
+hand, so sync leaves it and exits 1. It deletes
 the files it rendered and no longer renders (RETIRED; hfl-live.yml when
 live = false), and only those: a repository's older workflows are the
 migration pull request's (docs/krm-ci.md, "Migration").
@@ -46,6 +48,15 @@ RETIRED = {".github/dependabot.yml": "Renovate keeps dependencies current (HFL-7
 QUOTED = {"duplication_command", "duplication_mode", "setup", "lint_setup", "check", "e2e", "sibling", "sibling_ref", "licenses_packages", "live_command", "sweep", "live_cloud", "codeql_build", "codeql_outside"}
 RAW = {"ci_ref", "ci_tag", "free_disk", "timeout", "live_timeout", "security_cron", "test_shards", "trust_offload"}
 FLAGS = {"live"}
+# A script's path in the repository: it is run by the lint-packages job.
+SCRIPT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
+# What hfl-ci.yml gains when a repository sets lint_packages (HFL-1247): the
+# job in callers/lint-packages.yml, and its outputs passed to krm-ci.yml.
+LINT_NEEDS = "    needs: [lint-packages]\n"
+LINT_WITH = (
+    "      golangci: ${{ needs.lint-packages.outputs.golangci == 'true' }}\n"
+    "      go-packages: ${{ needs.lint-packages.outputs.go-packages }}\n"
+)
 # The header every rendered file starts with (callers/*.yml); sync only
 # deletes a file that carries it.
 RENDERED_MARK = "Rendered by highfivelabs/krm-ci ci/krm/sync.py"
@@ -67,9 +78,11 @@ def load(path: str) -> list[dict]:
         prof = profiles.get(r.get("profile", ""))
         if prof is None:
             raise ValueError(f"{name}: unknown profile {r.get('profile')!r}")
-        merged = {"duplication_command": "", "duplication_mode": "enforce", **prof, **{k: v for k, v in r.items() if k != "profile"}}
+        merged = {"duplication_command": "", "duplication_mode": "enforce", "lint_packages": "", **prof, **{k: v for k, v in r.items() if k != "profile"}}
         if merged["duplication_mode"] not in ("audit", "enforce"):
             raise ValueError(f"{name}: duplication_mode must be audit or enforce")
+        if merged["lint_packages"] and not SCRIPT.fullmatch(merged["lint_packages"]):
+            raise ValueError(f"{name}: lint_packages must be a script's path in the repository")
         for k in QUOTED | FLAGS | (RAW - {"ci_ref", "ci_tag"}):
             if k not in merged:
                 raise ValueError(f"{name}: {k} is not set (in the repository or its profile)")
@@ -107,6 +120,14 @@ def render(template: str, values: dict) -> str:
     return PLACEHOLDER.sub(sub, template)
 
 
+def lint_values(script: str) -> dict[str, str]:
+    if not script:
+        return {"lint_job": "", "lint_needs": "", "lint_with": ""}
+    with open(os.path.join(CALLERS, "lint-packages.yml"), encoding="utf-8") as fh:
+        job = render(fh.read(), {"lint_packages": script})
+    return {"lint_job": job, "lint_needs": LINT_NEEDS, "lint_with": LINT_WITH}
+
+
 def removed(repo: dict) -> dict[str, str]:
     """Rendered files this repository must no longer have, and why."""
     out = dict(RETIRED)
@@ -117,6 +138,7 @@ def removed(repo: dict) -> dict[str, str]:
 
 def outputs(repo: dict, ref: str, tag: str = "untagged") -> dict[str, str]:
     values = {"duplication_command": "", "duplication_mode": "enforce", **repo, "ci_ref": ref, "ci_tag": tag}
+    values.update(lint_values(repo.get("lint_packages", "")))
     out = {}
     for tmpl, dest in OUTPUTS.items():
         if tmpl == "hfl-live.yml" and not repo["live"]:
@@ -156,6 +178,7 @@ def main(argv=None) -> int:
         print(f"sync: not in repos.toml: {', '.join(sorted(unknown))}", file=sys.stderr)
         return 2
     drift = 0
+    kept = 0
     for r in repos:
         if args.only and r["name"] not in args.only:
             continue
@@ -174,6 +197,12 @@ def main(argv=None) -> int:
             if args.check:
                 print(f"sync: {r['name']}: {dest} differs from a render")
                 drift += 1
+                continue
+            if current is not None and RENDERED_MARK not in current:
+                print(f"sync: {r['name']}: {dest} was not rendered by sync (edited by hand?); not overwritten. "
+                      "Put the change in ci/krm/repos.toml or ci/krm/callers/, or delete the file and sync again.",
+                      file=sys.stderr)
+                kept += 1
                 continue
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as fh:
@@ -194,7 +223,7 @@ def main(argv=None) -> int:
                 continue
             os.remove(path)
             print(f"sync: {r['name']}: removed {dest} ({why})")
-    return 1 if drift else 0
+    return 1 if drift or kept else 0
 
 
 if __name__ == "__main__":
