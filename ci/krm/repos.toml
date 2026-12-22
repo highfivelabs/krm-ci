@@ -64,10 +64,13 @@ free_disk = false
 timeout = 30
 sibling = "krm-rest-runtime"
 # The runtime commit whose generator (gen/) the repositories' generated
-# files match; a full SHA, since krm-rest-runtime has no tags. go.mod pins the
-# runtime's Go packages separately. Move this when the runtime's generator
-# changes, regenerating every vendor repository in the same rollout.
-sibling_ref = "22f47e6fcbc884902130c167015b22a5b4e6d654"
+# files match; a full SHA. go.mod pins the runtime's Go packages separately.
+# Move this when the runtime's generator changes, regenerating every vendor
+# repository in the same rollout, and never move sibling-ref in a repository's
+# hfl-ci.yml alone: sync renders this value over it (HFL-1631). Sync refuses
+# to move a repository back to an older commit.
+# v0.31.0: generated files take facts only from a vendor's spec (HFL-1167).
+sibling_ref = "3b1e611249885226c514de629c9ad73b83e658b8"
 licenses_packages = "./..."
 live_cloud = "gcp"
 live_command = 'go test -tags live -run TestEveryKindLive -timeout "$(( ${LIVE_TIMEOUT_MINUTES} - 5 ))m" -v .'
@@ -258,47 +261,41 @@ security_cron = "30 8 * * 2"
 # BND-177. Generated from Anthropic's own Terraform provider with the
 # runtime's hand-written kinds' `group:` (krm-rest-runtime#43), since
 # BND-178 `protect` and `read.goneIf` (krm-rest-runtime#45), and since
-# BND-220 v0.26.0's dotted fieldRefs keys and nested-ID CEL rules, which
-# the fleet's sibling_ref predates; it joins the profile's ref when the
-# fleet moves. Live off until a test organization's Admin API key is in
+# BND-220 v0.26.0's dotted fieldRefs keys and nested-ID CEL rules. It
+# generates with the runtime go.mod requires; sibling_ref only supplies its
+# facts-only check. Live off until a test organization's Admin API key is in
 # Secret Manager (krm-live-anthropic) and tf-infra gives it the GCP live
 # identity.
 [[repo]]
 name = "anthropic-krm-extensions"
 profile = "vendor"
-sibling_ref = "39c0d65974b246d945c9439e728597c69db7efca"
 live = false
 security_cron = "40 8 * * 2"
 
 # BND-189: inference providers with no Kubernetes operator, generated from
-# each vendor's OpenAPI spec. Pinned to anthropic's sibling_ref (v0.23.0's
-# protect and read.goneIf; OpenAI's Project uses goneIf). Live off until
-# each vendor's test account key is in Secret Manager.
+# each vendor's OpenAPI spec. Live off until each vendor's test account key
+# is in Secret Manager.
 [[repo]]
 name = "openai-krm-extensions"
 profile = "vendor"
-sibling_ref = "3a93b8e299894b861a7c4afd0b1acefce406a728"
 live = false
 security_cron = "50 8 * * 2"
 
 [[repo]]
 name = "openrouter-krm-extensions"
 profile = "vendor"
-sibling_ref = "3a93b8e299894b861a7c4afd0b1acefce406a728"
 live = false
 security_cron = "0 9 * * 2"
 
 [[repo]]
 name = "portkey-krm-extensions"
 profile = "vendor"
-sibling_ref = "3a93b8e299894b861a7c4afd0b1acefce406a728"
 live = false
 security_cron = "10 9 * * 2"
 
 [[repo]]
 name = "baseten-krm-extensions"
 profile = "vendor"
-sibling_ref = "02797f0ddd9607533d75ebdf5bd6a440d576f7cd"
 live = false
 security_cron = "20 9 * * 2"
 
@@ -308,8 +305,6 @@ security_cron = "20 9 * * 2"
 [[repo]]
 name = "digitalocean-krm-extensions"
 profile = "vendor"
-# krm-rest-runtime with the calls a single write cannot make (HFL-1140).
-sibling_ref = "3a93b8e299894b861a7c4afd0b1acefce406a728"
 security_cron = "30 9 * * 2"
 
 # HFL-1148: Hetzner Cloud, generated from its OpenAPI spec. Live off until a
@@ -317,9 +312,6 @@ security_cron = "30 9 * * 2"
 [[repo]]
 name = "hetzner-krm-extensions"
 profile = "vendor"
-# krm-rest-runtime v0.31.0: generated files take facts only from the spec
-# (HFL-1167).
-sibling_ref = "3b1e611249885226c514de629c9ad73b83e658b8"
 live = false
 security_cron = "40 9 * * 2"
 
@@ -328,7 +320,5 @@ security_cron = "40 9 * * 2"
 [[repo]]
 name = "scaleway-krm-extensions"
 profile = "vendor"
-# krm-rest-runtime v0.31.0, as hetzner-krm-extensions.
-sibling_ref = "3b1e611249885226c514de629c9ad73b83e658b8"
 live = false
 security_cron = "50 9 * * 2"

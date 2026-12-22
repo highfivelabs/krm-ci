@@ -21,6 +21,10 @@ hand, so sync leaves it and exits 1. It deletes
 the files it rendered and no longer renders (RETIRED; hfl-live.yml when
 live = false), and only those: a repository's older workflows are the
 migration pull request's (docs/krm-ci.md, "Migration").
+
+It never moves a repository's sibling-ref backwards (HFL-1631): when the
+checkout pins a commit that the one in repos.toml does not descend from, sync
+writes nothing in that repository and exits 1.
 """
 from __future__ import annotations
 
@@ -28,7 +32,9 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -63,6 +69,9 @@ RENDERED_MARK = "Rendered by highfivelabs/krm-ci ci/krm/sync.py"
 PLACEHOLDER = re.compile(r"@@\{(\w+)\}")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 CRON = re.compile(r"^[0-9*/,\- ]+$")
+SIBLING_REF = re.compile(r"""^\s*sibling-ref:\s*["']?([0-9a-f]{40})\b""", re.M)
+# Where a sibling's history is read from: the repositories are public.
+SIBLING_SOURCE = "https://github.com/highfivelabs"
 
 
 def load(path: str) -> list[dict]:
@@ -148,6 +157,42 @@ def outputs(repo: dict, ref: str, tag: str = "untagged") -> dict[str, str]:
     return out
 
 
+class Siblings:
+    """Commit order in the sibling repositories. It reads each one's history
+    from source (commits only, no files), not from the checkout beside the
+    repositories: factory's pin move clones that at depth 1, where git can't
+    tell which commit is older."""
+
+    def __init__(self, source: str, work: str):
+        self.source, self.work = source, work
+
+    def _git(self, *args: str) -> int:
+        return subprocess.run(["git", *args], stdout=subprocess.DEVNULL).returncode
+
+    def descends(self, name: str, new: str, old: str) -> bool:
+        """Whether new is old or comes after it. False when that can't be
+        shown: a commit on neither a branch nor a tag, or no history."""
+        repo = os.path.join(self.work, name + ".git")
+        if not os.path.isdir(repo) and self._git(
+                "clone", "--quiet", "--bare", "--filter=tree:0", f"{self.source}/{name}", repo) != 0:
+            return False
+        return self._git("-C", repo, "merge-base", "--is-ancestor", old, new) == 0
+
+
+def moves_back(repo: dict, root: str, siblings: Siblings) -> str:
+    """Why this render must not replace root's sibling-ref, or ""."""
+    path = os.path.join(root, OUTPUTS["hfl-ci.yml"])
+    if not repo["sibling"] or not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8") as fh:
+        m = SIBLING_REF.search(fh.read())
+    old, new = m.group(1) if m else "", repo["sibling_ref"]
+    if not old or old == new or siblings.descends(repo["sibling"], new, old):
+        return ""
+    return (f"sibling-ref would move from {old[:12]} to {new[:12]}, which is not a later commit of "
+            f"{repo['sibling']}; nothing written. Move sibling_ref in ci/krm/repos.toml to {old[:12]} or later.")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="sync.py")
     ap.add_argument("--tag", help="the krm-ci tag the callers pin (vX.Y.Z)")
@@ -157,12 +202,13 @@ def main(argv=None) -> int:
     ap.add_argument("--only", nargs="*", default=[])
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--out")
+    ap.add_argument("--sibling-source", default=SIBLING_SOURCE,
+                    help="where the sibling repositories are cloned from, to compare sibling-refs")
     args = ap.parse_args(argv)
     if args.tag and not re.fullmatch(r"v\d+\.\d+\.\d+", args.tag):
         print("sync: --tag must be vX.Y.Z", file=sys.stderr)
         return 2
     if args.tag and not args.ref:
-        import subprocess
         r = subprocess.run(["git", "-C", HERE, "rev-parse", "--verify", "--quiet", args.tag + "^{commit}"],
                            capture_output=True, text=True)
         args.ref = r.stdout.strip()
@@ -177,6 +223,11 @@ def main(argv=None) -> int:
     if unknown:
         print(f"sync: not in repos.toml: {', '.join(sorted(unknown))}", file=sys.stderr)
         return 2
+    with tempfile.TemporaryDirectory() as work:
+        return sync(args, repos, Siblings(args.sibling_source, work))
+
+
+def sync(args, repos: list[dict], siblings: Siblings) -> int:
     drift = 0
     kept = 0
     for r in repos:
@@ -185,6 +236,11 @@ def main(argv=None) -> int:
         root = os.path.join(args.out, r["name"]) if args.out else os.path.join(args.repos_dir, r["name"])
         if not args.out and not os.path.isdir(root):
             print(f"sync: {r['name']}: no checkout at {root}; skipped")
+            continue
+        back = moves_back(r, root, siblings)
+        if back:
+            print(f"sync: {r['name']}: {back}", file=sys.stderr)
+            kept += 1
             continue
         for dest, text in outputs(r, args.ref, args.tag or "untagged").items():
             path = os.path.join(root, dest)

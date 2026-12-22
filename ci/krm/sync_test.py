@@ -1,6 +1,7 @@
 # Copyright 2026 High Five Labs
 # SPDX-License-Identifier: Apache-2.0
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -167,6 +168,68 @@ class Sync(unittest.TestCase):
                 self.assertIn("extended locally", fh.read())
             # The repository's other callers are still written.
             self.assertTrue(os.path.exists(os.path.join(wf, "hfl-review.yml")))
+
+    def test_sibling_ref_never_moves_backwards(self):
+        # v1.10.0 rendered a sibling_ref twelve days older than the one the
+        # repositories pinned, and their files were regenerated with the old
+        # generator (HFL-1631).
+        name, ci = "cloudflare-krm-extensions", sync.OUTPUTS["hfl-ci.yml"]
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "src", "krm-rest-runtime")
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args],
+                    check=True, capture_output=True, text=True).stdout.strip()
+
+            def commit(msg):
+                git("commit", "-q", "--allow-empty", "-m", msg)
+                return git("rev-parse", "HEAD")
+
+            os.makedirs(src)
+            git("init", "-q", "-b", "main")
+            old, mid = commit("old"), commit("mid")
+            git("checkout", "-q", "-b", "side", old)
+            side = commit("side")
+            git("checkout", "-q", "main")
+            new = commit("new")
+
+            root = os.path.join(d, name)
+            os.makedirs(root)
+            with open(os.path.join(sync.HERE, "repos.toml")) as fh:
+                config = fh.read()
+            profile_ref = next(r for r in self.repos if r["name"] == name)["sibling_ref"]
+
+            def run(ref, *extra, source=os.path.dirname(src)):
+                cfg = os.path.join(d, "repos.toml")
+                with open(cfg, "w") as fh:
+                    fh.write(config.replace(profile_ref, ref))
+                return sync.main(["--ref", REF, "--repos-dir", d, "--only", name, "--config", cfg,
+                                  "--sibling-source", source, *extra])
+
+            def files():
+                out = {}
+                for dest in sync.OUTPUTS.values():
+                    with open(os.path.join(root, dest)) as fh:
+                        out[dest] = fh.read()
+                return out
+
+            self.assertEqual(run(mid), 0)
+            # A stale review caller shows that a refusal writes no file at all.
+            with open(os.path.join(root, sync.OUTPUTS["hfl-review.yml"]), "a") as fh:
+                fh.write("# stale\n")
+            before = files()
+            for ref, why in ((old, "older"), (side, "diverged"), ("d" * 40, "unknown")):
+                self.assertEqual(run(ref), 1, why)
+                self.assertEqual(run(ref, "--check"), 1, why)
+                self.assertEqual(files(), before, why)
+            # Without the sibling's history the order is unknown: refused.
+            self.assertEqual(run(new, source=os.path.join(d, "nowhere")), 1)
+            self.assertEqual(files(), before)
+            # Forward, and the same commit without any history to read.
+            self.assertEqual(run(new), 0)
+            self.assertIn(f'sibling-ref: "{new}"', files()[ci])
+            self.assertEqual(run(new, source=os.path.join(d, "nowhere")), 0)
 
     def test_ref_must_be_sha(self):
         self.assertEqual(sync.main(["--ref", "main", "--out", "/nonexistent"]), 2)

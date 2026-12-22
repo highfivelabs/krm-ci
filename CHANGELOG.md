@@ -13,8 +13,19 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-22
+
 ### Fixed
 
+- `sibling_ref` is krm-rest-runtime v0.31.0 (`3b1e6112`) for every vendor
+  repository, from the one value in the vendor profile. v1.10.0 rendered the
+  older commits `repos.toml` still held over the v0.31.0 the repositories had
+  pinned themselves for HFL-1167, so they were regenerated with a generator
+  that copies description text out of a vendor's specification. A repository
+  that took v1.10.0 regenerates in its v1.10.1 pin move (HFL-1631).
+- `krm:sync` refuses to move a repository's `sibling-ref` backwards: when the
+  rendered commit does not descend from the pinned one, or that can't be
+  shown, it writes nothing in that repository and exits 1 (HFL-1631).
 - `krm:sync` no longer overwrites a caller workflow that was edited by hand
   (one without its "Rendered by" header); it leaves the file and exits 1. The
   changed-package lint job aso-extensions added by hand, which the v1.10.0
