@@ -7,7 +7,7 @@
       golangci: ${{ steps.select.outputs.golangci }}
       go-packages: ${{ steps.select.outputs.go-packages }}
     steps:
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -17,9 +17,19 @@
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [[ "${EVENT}" != "pull_request" ]]; then
+          # The same range krm-ci.yml's lint job judges: a push on what it
+          # pushed. With no usable before (a new branch, a forced push whose
+          # old head is gone) it lints everything.
+          if [[ "${EVENT}" == "push" && -n "${BEFORE}" && ! "${BEFORE}" =~ ^0+$ ]] \
+            && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            BASE="${BEFORE}"
+            HEAD="${AFTER}"
+          fi
+          if [[ -z "${BASE}" || -z "${HEAD}" ]]; then
             echo "golangci=true" >> "${GITHUB_OUTPUT}"
             echo "go-packages=./..." >> "${GITHUB_OUTPUT}"
             echo "lint-packages: ${EVENT}; linting ./..."

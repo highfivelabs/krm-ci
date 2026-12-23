@@ -13,6 +13,13 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Fixed
+
+- With `lint_packages`, a push lints only the Go packages it changed, as a
+  pull request does. golangci-lint already reported only on the pushed lines,
+  but it loaded `./...`, and in aso-extensions that ran the runner out of
+  memory in about half of the runs on `main` (HFL-1315).
+
 ## [1.10.1] - 2026-12-22
 
 ### Fixed
