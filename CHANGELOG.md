@@ -15,6 +15,10 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ### Fixed
 
+- config-connector-extensions' `test` job runs as three shards and
+  aso-extensions' as two, and both have 180 minutes instead of 90. Their
+  hermetic check had grown to 90 and 75 minutes, and at the limit GitHub
+  cancels the job with no test failing (HFL-1800).
 - With `lint_packages`, a push lints only the Go packages it changed, as a
   pull request does. golangci-lint already reported only on the pushed lines,
   but it loaded `./...`, and in aso-extensions that ran the runner out of
