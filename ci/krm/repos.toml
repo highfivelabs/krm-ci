@@ -14,8 +14,8 @@
 #   sibling_ref
 #   lint_packages           a script in the repository that prints the changed
 #                           Go packages between two commits (BASE HEAD); a
-#                           pull request lints only those, a push lints all
-#                           (HFL-1247). "" lints all everywhere
+#                           pull request or a push lints only those
+#                           (HFL-1247, HFL-1315). "" lints all everywhere
 #   live                    render hfl-live.yml at all (false until the repository's
 #                           live command and sweep keep the contract below)
 #   live_cloud              gcp | aws | azure | none (a local sandbox)

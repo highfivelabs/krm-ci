@@ -149,6 +149,7 @@ class Sync(unittest.TestCase):
         aso = sync.outputs(names["aso-extensions"], REF)[ci]
         self.assertIn("  lint-packages:\n", aso)
         self.assertIn('pkgs="$(hack/ci/lint-packages.sh "${BASE}" "${HEAD}")"', aso)
+        self.assertIn('BASE="${BEFORE}"', aso)  # a push lints what it pushed (HFL-1315)
         self.assertIn("    needs: [lint-packages]\n", aso)
         self.assertIn("go-packages: ${{ needs.lint-packages.outputs.go-packages }}\n", aso)
         ack = sync.outputs(names["ack-extensions"], REF)[ci]
