@@ -88,8 +88,8 @@ live_timeout = 45
 [profile.operator]
 test_shards = 1
 # The repositories are public and a full check fits a GitHub-hosted runner
-# (32 to 56 minutes), so test and e2e always run there; the pre-push gate
-# is opt-in (HFL-818).
+# (split into shards where it outgrew one job, HFL-1800), so test and e2e
+# always run there; the pre-push gate is opt-in (HFL-818).
 trust_offload = false
 # golangci-lint and govulncheck load the packages, which build against the
 # upstream checkout (go.mod replaces into third_party/): fetch it first.
@@ -147,6 +147,13 @@ duplication_command = "GOTOOLCHAIN=auto hack/coverage/run.sh --inventory"
 duplication_mode = "audit"
 licenses_packages = "./cmd/manager ./cmd/operator"
 live_cloud = "gcp"
+# The whole check takes 55 to 90 minutes and grows with every kind; at 90 it
+# was cancelled with no test failing. hack/ci/select.sh there splits the
+# test packages over the shards, and shard 1 also runs the static checks and
+# the build. The longer limit is for a runner on a slow day, not the plan
+# (HFL-1800).
+test_shards = 3
+timeout = 180
 # cmd/fakecloud, a test harness around Config Connector's own manager and
 # mockgcp, alone loads its Terraform provider: 3,155 packages, which CodeQL
 # can't hold in a runner's memory. The rest of the module loads at most
@@ -169,6 +176,11 @@ name = "aso-extensions"
 profile = "operator"
 licenses_packages = "./cmd/manager"
 live_cloud = "azure"
+# As config-connector-extensions (54 to 75 minutes and growing). Two shards:
+# test/e2e is one package of 23 minutes, so a third shortens nothing today
+# (HFL-1800).
+test_shards = 2
+timeout = 180
 # golangci-lint on ./... loads the whole upstream tree and exhausts the
 # runner; lint-weekly.yml there lints everything (HFL-1247).
 lint_packages = "hack/ci/lint-packages.sh"

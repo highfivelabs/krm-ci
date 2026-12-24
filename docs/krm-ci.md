@@ -237,7 +237,8 @@ covers everything. A push with no usable `before` (a new branch, a forced
 push) runs everything. `trust_offload = false` in `repos.toml`
 turns this off for a repository. The operator profile has it off since
 HFL-818: those repositories are public and a full check fits GitHub's free
-runner (32 to 56 minutes), so their pre-push gate is opt-in.
+runner (in shards where it outgrew one job, below), so their pre-push gate
+is opt-in.
 
 **Prose-only pull requests skip every check (HFL-805, HFL-1546).** When
 every file a pull request changes is prose no check reads, `plan` says so and
@@ -264,7 +265,12 @@ with tests, sorted, every Nth from the shard's index. A repository sets
 `test_shards` above 1 only once its check command reads these variables;
 until then, every shard would run the whole check. Which shard runs the
 static checks is up to the repository (shard 1 is the convention). The
-licence steps run in shard 1 only.
+licence steps run in shard 1 only. `ci/krm/shard_test.py` holds that the
+shards together print every package with tests exactly once.
+config-connector-extensions runs three shards and aso-extensions two
+(HFL-1800); their `hack/ci/select.sh` reads the variables. A package is never
+split, so the slowest one is the floor: aso-extensions' `test/e2e` takes 23
+minutes.
 
 **Licences (HFL-714).** A dependency may be permissive (Apache-2.0, MIT,
 BSD, ISC, Zlib, Unicode) or MPL-2.0. MPL code is linked unmodified, never

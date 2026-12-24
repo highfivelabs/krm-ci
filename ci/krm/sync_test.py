@@ -97,6 +97,14 @@ class Sync(unittest.TestCase):
             self.assertIn(f"trust-offload-status: {str(r['trust_offload']).lower()}\n", out)
             self.assertIn("statuses: read", out)
 
+    def test_long_checks_are_split(self):
+        # At 90 minutes in one job GitHub cancelled the check (HFL-1800).
+        names = {r["name"]: r for r in self.repos}
+        for name, shards in (("config-connector-extensions", 3), ("aso-extensions", 2)):
+            out = sync.outputs(names[name], REF)[sync.OUTPUTS["hfl-ci.yml"]]
+            self.assertIn(f"test-shards: {shards}\n", out)
+            self.assertIn("timeout-minutes: 180\n", out)
+
     def test_bad_config(self):
         with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as fh:
             fh.write('[profile.p]\nsetup=""\n[[repo]]\nname="x"\nprofile="p"\n')
