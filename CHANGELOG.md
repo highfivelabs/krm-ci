@@ -15,6 +15,9 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ### Fixed
 
+- config-connector-extensions lints only the Go packages a change touches, as
+  aso-extensions does. Its whole tree had come to take all of golangci-lint's
+  15 minutes, and a pull request failed with no finding (HFL-1959).
 - config-connector-extensions' `test` job runs as three shards and
   aso-extensions' as two, and both have 180 minutes instead of 90. Their
   hermetic check had grown to 90 and 75 minutes, and at the limit GitHub
