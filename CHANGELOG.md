@@ -13,6 +13,8 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+## [1.11.0] - 2027-01-01
+
 ### Added
 
 - grafana-krm-extensions and vault-krm-extensions run their sandbox live tests
