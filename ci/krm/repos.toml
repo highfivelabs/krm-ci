@@ -172,6 +172,10 @@ licenses_packages = "./services/iam/cmd/controller ./services/rds/cmd/controller
 live_cloud = "aws"
 # e2e also runs the ACK controllers against the moto emulator.
 timeout = 180
+# cloudcontrol/test/e2e takes 40 minutes on a hosted runner and tests/e2e 30,
+# and with both at once the runner ran out of memory. hack/ci/select.sh splits
+# their tests by name across the shards (HFL-1954).
+test_shards = 3
 security_cron = "40 8 * * 1"
 
 [[repo]]
