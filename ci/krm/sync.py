@@ -15,11 +15,10 @@ is resolved to its commit in this checkout (git rev-parse TAG^{commit});
 never moved; a pin move is a sync with a new tag, reviewed like any
 change.
 
-Writes .github/workflows/hfl-{ci,review,live,security}.yml. It overwrites one
+Writes .github/workflows/hfl-{ci,security}.yml. It overwrites one
 only if it carries the "Rendered by" header: a file without it was edited by
 hand, so sync leaves it and exits 1. It deletes
-the files it rendered and no longer renders (RETIRED; hfl-live.yml when
-live = false), and only those: a repository's older workflows are the
+the files it rendered and no longer renders (RETIRED), and only those: a repository's older workflows are the
 migration pull request's (docs/krm-ci.md, "Migration").
 
 It never moves a repository's sibling-ref backwards (HFL-1631): when the
@@ -41,19 +40,22 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CALLERS = os.path.join(HERE, "callers")
 OUTPUTS = {
     "hfl-ci.yml": ".github/workflows/hfl-ci.yml",
-    "hfl-review.yml": ".github/workflows/hfl-review.yml",
-    "hfl-live.yml": ".github/workflows/hfl-live.yml",
     "hfl-security.yml": ".github/workflows/hfl-security.yml",
 }
 # Files sync rendered once and no longer does. Dependabot's version updates
 # gave way to Renovate (factory docs/renovate.md, HFL-730): its pull requests
 # were never tested here, and it moved Go modules off the upstream pins.
-RETIRED = {".github/dependabot.yml": "Renovate keeps dependencies current (HFL-730)"}
+# No GitHub workflow in these repositories holds a cloud, vendor or model
+# credential (HFL-1961): code review and live runs start outside GitHub.
+RETIRED = {
+    ".github/dependabot.yml": "Renovate keeps dependencies current (HFL-730)",
+    ".github/workflows/hfl-review.yml": "code review runs outside GitHub (HFL-1961)",
+    ".github/workflows/hfl-live.yml": "a person starts live runs outside GitHub (HFL-1961)",
+}
 # Values inserted as YAML scalars: quoted with JSON's escaping, which YAML's
 # double-quoted style reads the same way.
-QUOTED = {"duplication_command", "duplication_mode", "setup", "lint_setup", "check", "e2e", "sibling", "sibling_ref", "licenses_packages", "live_command", "sweep", "live_cloud", "codeql_build", "codeql_outside"}
-RAW = {"ci_ref", "ci_tag", "free_disk", "timeout", "live_timeout", "security_cron", "test_shards", "trust_offload"}
-FLAGS = {"live"}
+QUOTED = {"duplication_command", "duplication_mode", "setup", "lint_setup", "check", "e2e", "sibling", "sibling_ref", "licenses_packages", "codeql_build", "codeql_outside"}
+RAW = {"ci_ref", "ci_tag", "free_disk", "timeout", "security_cron", "test_shards", "trust_offload"}
 # A script's path in the repository: it is run by the lint-packages job.
 SCRIPT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
 # What hfl-ci.yml gains when a repository sets lint_packages (HFL-1247): the
@@ -92,18 +94,11 @@ def load(path: str) -> list[dict]:
             raise ValueError(f"{name}: duplication_mode must be audit or enforce")
         if merged["lint_packages"] and not SCRIPT.fullmatch(merged["lint_packages"]):
             raise ValueError(f"{name}: lint_packages must be a script's path in the repository")
-        for k in QUOTED | FLAGS | (RAW - {"ci_ref", "ci_tag"}):
+        for k in QUOTED | (RAW - {"ci_ref", "ci_tag"}):
             if k not in merged:
                 raise ValueError(f"{name}: {k} is not set (in the repository or its profile)")
-        if not isinstance(merged["live"], bool):
-            raise ValueError(f"{name}: live must be true or false")
-        if merged["live"] and not merged["live_command"]:
-            raise ValueError(f"{name}: live = true needs a live_command")
-        if merged["live_cloud"] not in ("gcp", "aws", "azure", "none"):
-            raise ValueError(f"{name}: live_cloud must be gcp, aws, azure or none")
-        for k in ("timeout", "live_timeout"):
-            if not isinstance(merged[k], int) or isinstance(merged[k], bool) or not 5 <= merged[k] <= 360:
-                raise ValueError(f"{name}: {k} must be minutes, 5 to 360")
+        if not isinstance(merged["timeout"], int) or isinstance(merged["timeout"], bool) or not 5 <= merged["timeout"] <= 360:
+            raise ValueError(f"{name}: timeout must be minutes, 5 to 360")
         if not isinstance(merged["test_shards"], int) or isinstance(merged["test_shards"], bool) or not 1 <= merged["test_shards"] <= 16:
             raise ValueError(f"{name}: test_shards must be 1 to 16")
         if not isinstance(merged["trust_offload"], bool):
@@ -137,21 +132,11 @@ def lint_values(script: str) -> dict[str, str]:
     return {"lint_job": job, "lint_needs": LINT_NEEDS, "lint_with": LINT_WITH}
 
 
-def removed(repo: dict) -> dict[str, str]:
-    """Rendered files this repository must no longer have, and why."""
-    out = dict(RETIRED)
-    if not repo["live"]:
-        out[OUTPUTS["hfl-live.yml"]] = "live = false"
-    return out
-
-
 def outputs(repo: dict, ref: str, tag: str = "untagged") -> dict[str, str]:
     values = {"duplication_command": "", "duplication_mode": "enforce", **repo, "ci_ref": ref, "ci_tag": tag}
     values.update(lint_values(repo.get("lint_packages", "")))
     out = {}
     for tmpl, dest in OUTPUTS.items():
-        if tmpl == "hfl-live.yml" and not repo["live"]:
-            continue
         with open(os.path.join(CALLERS, tmpl), encoding="utf-8") as fh:
             out[dest] = render(fh.read(), values)
     return out
@@ -264,7 +249,7 @@ def sync(args, repos: list[dict], siblings: Siblings) -> int:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(text)
             print(f"sync: {r['name']}: wrote {dest}")
-        for dest, why in removed(r).items():
+        for dest, why in RETIRED.items():
             path = os.path.join(root, dest)
             if not os.path.exists(path):
                 continue

@@ -16,18 +16,10 @@
 #                           Go packages between two commits (BASE HEAD); a
 #                           pull request or a push lints only those
 #                           (HFL-1247, HFL-1315). "" lints all everywhere
-#   live                    render hfl-live.yml at all (false until the repository's
-#                           live command and sweep keep the contract below)
-#   live_cloud              gcp | aws | azure | none (a local sandbox)
-#   live_command, sweep     run by krm-live.yml; KRM_LIVE_KINDS, LIVE_RUN_ID set.
-#                           The contract: everything the live command makes is
-#                           named or tagged with LIVE_RUN_ID, and sweep deletes
-#                           what carries it.
 #   licenses_packages       Go packages whose linked modules' licences are
 #                           checked after the check (taskfiles/licenses.yml);
 #                           "" checks only file headers
 #   timeout                 minutes for krm-ci.yml's test and e2e jobs
-#   live_timeout            minutes
 #   security_cron           the weekly scan's schedule, spread so the
 #                           repositories don't all run at once
 #   test_shards             jobs the test job is split into (1 to 16); more
@@ -43,9 +35,8 @@
 #                           and doesn't extract their source: generated API
 #                           types and the upstream checkout (HFL-913)
 #
-# Live runs stay off in a repository until its variable HFL_LIVE_ENABLED is
-# 'true': set it once the cloud trusts the repository's `live` environment
-# (docs/krm-ci.md, "Cloud trust").
+# No GitHub workflow here holds a cloud, vendor or model credential: a person
+# starts a live run that needs one, outside GitHub (docs/krm-ci.md, HFL-1961).
 
 [profile.vendor]
 test_shards = 1
@@ -53,7 +44,6 @@ codeql_build = ""
 codeql_outside = ""
 trust_offload = true
 lint_setup = ""
-live = true
 setup = ""
 # hack/ci.sh is the repository's own check (generated files current, build,
 # vet with and without -tags live, test), the one people run locally; RUNTIME
@@ -72,19 +62,11 @@ sibling = "krm-rest-runtime"
 # v0.31.0: generated files take facts only from a vendor's spec (HFL-1167).
 sibling_ref = "3b1e611249885226c514de629c9ad73b83e658b8"
 licenses_packages = "./..."
-live_cloud = "gcp"
-live_command = 'go test -tags live -run TestEveryKindLive -timeout "$(( ${LIVE_TIMEOUT_MINUTES} - 5 ))m" -v .'
-sweep = ""
-live_timeout = 45
 
 # Each operator repository's hack/ci/pr.sh plans from the changed paths
 # (its hack/ci/select.sh, BASE_SHA..HEAD_SHA; a push, from its before) and
 # installs its tools only when something runs: `check` is task ci:check for
 # the plan, `e2e` is task operator-e2e when the plan asks for it.
-# Live off until each repository's live run keeps the LIVE_RUN_ID contract:
-# their run scripts make their own run IDs (cce-…, ackx-…) and sweep by
-# those, and their credentials come from offload VMs today (review round 1,
-# R3).
 [profile.operator]
 test_shards = 1
 # The repositories are public and a full check fits a GitHub-hosted runner
@@ -99,9 +81,6 @@ lint_setup = "task upstream"
 # of upstream packages until the runner died (HFL-913).
 codeql_build = "go build ./..."
 codeql_outside = "third_party"
-live = false
-live_cloud = "none"
-live_command = ""
 setup = ""
 check = "hack/ci/pr.sh check"
 e2e = "hack/ci/pr.sh e2e"
@@ -115,18 +94,13 @@ sibling_ref = ""
 # after the check has fetched the upstream checkout (krm-ci.yml runs the
 # module check after it).
 licenses_packages = ""
-live_timeout = 60
-sweep = ""
 
-# The runtime has no live run of its own; the vendor repositories' live
-# runs exercise it.
 [profile.runtime]
 test_shards = 1
 codeql_build = ""
 codeql_outside = ""
 trust_offload = true
 lint_setup = ""
-live = false
 setup = ""
 check = "hack/ci.sh"
 e2e = ""
@@ -135,10 +109,6 @@ timeout = 20
 sibling = ""
 sibling_ref = ""
 licenses_packages = "./..."
-live_cloud = "gcp"
-live_command = ""
-sweep = ""
-live_timeout = 30
 
 [[repo]]
 name = "config-connector-extensions"
@@ -146,7 +116,6 @@ profile = "operator"
 duplication_command = "GOTOOLCHAIN=auto hack/coverage/run.sh --inventory"
 duplication_mode = "audit"
 licenses_packages = "./cmd/manager ./cmd/operator"
-live_cloud = "gcp"
 # The whole check takes 55 to 90 minutes and grows with every kind; at 90 it
 # was cancelled with no test failing. hack/ci/select.sh there splits the
 # test packages over the shards, and shard 1 also runs the static checks and
@@ -169,7 +138,6 @@ lint_packages = "hack/ci/lint-packages.sh"
 name = "ack-extensions"
 profile = "operator"
 licenses_packages = "./services/iam/cmd/controller ./services/rds/cmd/controller ./cmd/operator"
-live_cloud = "aws"
 # e2e also runs the ACK controllers against the moto emulator.
 timeout = 180
 # cloudcontrol/test/e2e takes 40 minutes on a hosted runner and tests/e2e 30,
@@ -182,7 +150,6 @@ security_cron = "40 8 * * 1"
 name = "aso-extensions"
 profile = "operator"
 licenses_packages = "./cmd/manager"
-live_cloud = "azure"
 # As config-connector-extensions (54 to 75 minutes and growing). Two shards:
 # test/e2e is one package of 23 minutes, so a third shortens nothing today
 # (HFL-1800).
@@ -231,17 +198,15 @@ security_cron = "50 6 * * 2"
 [[repo]]
 name = "gitlab-krm-extensions"
 profile = "vendor"
-live_cloud = "none"
-live_command = "task live:sandbox:gitlab && task live:gitlab"
-sweep = "task live:sandbox:gitlab:down"
 security_cron = "10 7 * * 2"
 
 [[repo]]
 name = "grafana-krm-extensions"
 profile = "vendor"
-live_cloud = "none"
-live_command = "task live:sandbox:grafana && task live:grafana"
-sweep = "task live:sandbox:grafana:down"
+# The live tests against a local sandbox need no secret (HFL-1961).
+e2e = "task live:sandbox:grafana && task live:grafana"
+# The pre-push gate doesn't run them, so its offload/ci must not skip them.
+trust_offload = false
 security_cron = "20 7 * * 2"
 
 [[repo]]
@@ -272,9 +237,10 @@ security_cron = "20 8 * * 2"
 [[repo]]
 name = "vault-krm-extensions"
 profile = "vendor"
-live_cloud = "none"
-live_command = "task live:sandbox:vault && task live:vault"
-sweep = "task live:sandbox:vault:down"
+# The live tests against a local sandbox need no secret (HFL-1961).
+e2e = "task live:sandbox:vault && task live:vault"
+# The pre-push gate doesn't run them, so its offload/ci must not skip them.
+trust_offload = false
 security_cron = "30 8 * * 2"
 
 # BND-177. Generated from Anthropic's own Terraform provider with the
@@ -282,62 +248,49 @@ security_cron = "30 8 * * 2"
 # BND-178 `protect` and `read.goneIf` (krm-rest-runtime#45), and since
 # BND-220 v0.26.0's dotted fieldRefs keys and nested-ID CEL rules. It
 # generates with the runtime go.mod requires; sibling_ref only supplies its
-# facts-only check. Live off until a test organization's Admin API key is in
-# Secret Manager (krm-live-anthropic) and tf-infra gives it the GCP live
-# identity.
+# facts-only check.
 [[repo]]
 name = "anthropic-krm-extensions"
 profile = "vendor"
-live = false
 security_cron = "40 8 * * 2"
 
 # BND-189: inference providers with no Kubernetes operator, generated from
-# each vendor's OpenAPI spec. Live off until each vendor's test account key
-# is in Secret Manager.
+# each vendor's OpenAPI spec.
 [[repo]]
 name = "openai-krm-extensions"
 profile = "vendor"
-live = false
 security_cron = "50 8 * * 2"
 
 [[repo]]
 name = "openrouter-krm-extensions"
 profile = "vendor"
-live = false
 security_cron = "0 9 * * 2"
 
 [[repo]]
 name = "portkey-krm-extensions"
 profile = "vendor"
-live = false
 security_cron = "10 9 * * 2"
 
 [[repo]]
 name = "baseten-krm-extensions"
 profile = "vendor"
-live = false
 security_cron = "20 9 * * 2"
 
 # BND-170: DigitalOcean, a launch provider with no operator, generated from
-# its OpenAPI spec. Live on against a dedicated test account (HFL-1141):
-# the profile's `live = true`, reading krm-live-digitalocean.
+# its OpenAPI spec.
 [[repo]]
 name = "digitalocean-krm-extensions"
 profile = "vendor"
 security_cron = "30 9 * * 2"
 
-# HFL-1148: Hetzner Cloud, generated from its OpenAPI spec. Live off until a
-# test account's token is in Secret Manager.
+# HFL-1148: Hetzner Cloud, generated from its OpenAPI spec.
 [[repo]]
 name = "hetzner-krm-extensions"
 profile = "vendor"
-live = false
 security_cron = "40 9 * * 2"
 
-# HFL-1149: Scaleway, generated from its per-product OpenAPI specs. Live off
-# until a test account's key is in Secret Manager.
+# HFL-1149: Scaleway, generated from its per-product OpenAPI specs.
 [[repo]]
 name = "scaleway-krm-extensions"
 profile = "vendor"
-live = false
 security_cron = "50 9 * * 2"
