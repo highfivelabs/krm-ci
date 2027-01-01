@@ -48,6 +48,8 @@ class Sync(unittest.TestCase):
         for vendor in ("grafana", "vault"):
             ci = sync.outputs(names[f"{vendor}-krm-extensions"], REF)[sync.OUTPUTS["hfl-ci.yml"]]
             self.assertIn(f'e2e-command: "task live:sandbox:{vendor} && task live:{vendor}"\n', ci)
+            # The pre-push gate doesn't run them, so its status must not skip them.
+            self.assertIn("trust-offload-status: false\n", ci)
 
     def test_review_and_live_callers_are_gone(self):
         for r in self.repos:

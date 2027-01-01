@@ -205,6 +205,8 @@ name = "grafana-krm-extensions"
 profile = "vendor"
 # The live tests against a local sandbox need no secret (HFL-1961).
 e2e = "task live:sandbox:grafana && task live:grafana"
+# The pre-push gate doesn't run them, so its offload/ci must not skip them.
+trust_offload = false
 security_cron = "20 7 * * 2"
 
 [[repo]]
@@ -237,6 +239,8 @@ name = "vault-krm-extensions"
 profile = "vendor"
 # The live tests against a local sandbox need no secret (HFL-1961).
 e2e = "task live:sandbox:vault && task live:vault"
+# The pre-push gate doesn't run them, so its offload/ci must not skip them.
+trust_offload = false
 security_cron = "30 8 * * 2"
 
 # BND-177. Generated from Anthropic's own Terraform provider with the
