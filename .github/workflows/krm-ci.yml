@@ -381,7 +381,7 @@ jobs:
           persist-credentials: false
       # A pull request that changes only prose no check reads (gate.py
       # PROSE, plus prose-paths) skips every job but this one and ci, which
-      # still reports. A team-rules sync (gate.py decide_sync) is always one.
+      # still reports. A team-rules sync, which changes only agent files, is always one.
       # The rule is krm-ci's, never the pull request's. The file list comes
       # from compare (contents: read; the pull request files endpoint needs
       # pull-requests: read, which callers don't grant). Any failure to read

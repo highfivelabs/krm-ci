@@ -13,6 +13,19 @@ repository (docs/krm-ci.md, "How a change ships").
 
 ## [Unreleased]
 
+### Added
+
+- grafana-krm-extensions and vault-krm-extensions run their sandbox live tests
+  as `e2e` on every pull request. They need no secret (HFL-1961).
+
+### Removed
+
+- The `krm-review.yml` and `krm-live.yml` workflows and their callers: no
+  GitHub workflow in these repositories holds a cloud, vendor or model
+  credential. Sync deletes each repository's `hfl-review.yml` and
+  `hfl-live.yml`. Code review and live runs start outside GitHub
+  (HFL-1961).
+
 ### Fixed
 
 - config-connector-extensions lints only the Go packages a change touches, as

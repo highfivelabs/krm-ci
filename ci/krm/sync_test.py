@@ -21,7 +21,7 @@ class Sync(unittest.TestCase):
         for r in self.repos:
             for dest, text in sync.outputs(r, REF).items():
                 self.assertNotIn("@@{", text, f"{r['name']} {dest}")
-                if dest.endswith("hfl-ci.yml") or dest.endswith("hfl-review.yml"):
+                if dest.endswith("hfl-ci.yml") or dest.endswith("hfl-security.yml"):
                     self.assertIn(f"highfivelabs/krm-ci/.github/workflows/", text)
                     self.assertIn(f"@{REF} # untagged", text)
                 self.assertNotIn("highfivelabs/factory", text)
@@ -38,17 +38,21 @@ class Sync(unittest.TestCase):
         self.assertIn('check-command: "echo \\"a\\" && echo \'b\' # not a comment"', text)
 
     def test_vendor_profile(self):
-        cf = next(r for r in self.repos if r["name"] == "cloudflare-krm-extensions")
-        self.assertEqual(cf["sibling"], "krm-rest-runtime")
-        self.assertEqual(cf["live_cloud"], "gcp")
-        gl = next(r for r in self.repos if r["name"] == "gitlab-krm-extensions")
-        self.assertEqual(gl["live_cloud"], "none")
-
-    def test_live_flag(self):
         names = {r["name"]: r for r in self.repos}
-        for n in ("config-connector-extensions", "ack-extensions", "aso-extensions", "krm-rest-runtime"):
-            self.assertNotIn(".github/workflows/hfl-live.yml", sync.outputs(names[n], REF), n)
-        self.assertIn(".github/workflows/hfl-live.yml", sync.outputs(names["cloudflare-krm-extensions"], REF))
+        self.assertEqual(names["cloudflare-krm-extensions"]["sibling"], "krm-rest-runtime")
+        self.assertEqual(names["cloudflare-krm-extensions"]["e2e"], "")
+
+    def test_sandbox_live_tests_are_an_ordinary_check(self):
+        # They need no secret (HFL-1961).
+        names = {r["name"]: r for r in self.repos}
+        for vendor in ("grafana", "vault"):
+            ci = sync.outputs(names[f"{vendor}-krm-extensions"], REF)[sync.OUTPUTS["hfl-ci.yml"]]
+            self.assertIn(f'e2e-command: "task live:sandbox:{vendor} && task live:{vendor}"\n', ci)
+
+    def test_review_and_live_callers_are_gone(self):
+        for r in self.repos:
+            self.assertEqual(sorted(sync.outputs(r, REF)),
+                             [".github/workflows/hfl-ci.yml", ".github/workflows/hfl-security.yml"], r["name"])
 
     def test_sibling_pinned_by_commit(self):
         # krm-rest-runtime has no tags: a sibling is pinned by its full SHA.
@@ -122,24 +126,18 @@ class Sync(unittest.TestCase):
             self.assertEqual(sync.main(argv), 0)
             self.assertEqual(sync.main(argv + ["--check"]), 0)
 
-    def test_live_turned_off_removes_the_caller(self):
+    def test_retired_callers_are_removed(self):
         with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "cloudflare-krm-extensions"))
-            cfg = os.path.join(d, "repos.toml")
-            with open(os.path.join(os.path.dirname(__file__), "repos.toml")) as fh:
-                src = fh.read()
-            with open(cfg, "w") as fh:
-                fh.write(src)
-            argv = ["--ref", REF, "--repos-dir", d, "--only", "cloudflare-krm-extensions", "--config", cfg]
-            self.assertEqual(sync.main(argv), 0)
-            live = os.path.join(d, "cloudflare-krm-extensions", ".github/workflows/hfl-live.yml")
-            self.assertTrue(os.path.exists(live))
-            with open(cfg, "w") as fh:
-                fh.write(src.replace('name = "cloudflare-krm-extensions"\nprofile = "vendor"',
-                                     'name = "cloudflare-krm-extensions"\nprofile = "vendor"\nlive = false'))
+            wf = os.path.join(d, "cloudflare-krm-extensions", ".github/workflows")
+            os.makedirs(wf)
+            paths = [os.path.join(wf, n) for n in ("hfl-review.yml", "hfl-live.yml")]
+            for path in paths:
+                with open(path, "w") as fh:
+                    fh.write(f"# {sync.RENDERED_MARK}; do not edit here.\nname: x\n")
+            argv = ["--ref", REF, "--repos-dir", d, "--only", "cloudflare-krm-extensions"]
             self.assertEqual(sync.main(argv + ["--check"]), 1)
             self.assertEqual(sync.main(argv), 0)
-            self.assertFalse(os.path.exists(live))
+            self.assertEqual([p for p in paths if os.path.exists(p)], [])
             self.assertEqual(sync.main(argv + ["--check"]), 0)
 
     def test_unrendered_file_left_alone(self):
@@ -176,7 +174,7 @@ class Sync(unittest.TestCase):
             with open(path) as fh:
                 self.assertIn("extended locally", fh.read())
             # The repository's other callers are still written.
-            self.assertTrue(os.path.exists(os.path.join(wf, "hfl-review.yml")))
+            self.assertTrue(os.path.exists(os.path.join(wf, "hfl-security.yml")))
 
     def test_sibling_ref_never_moves_backwards(self):
         # v1.10.0 rendered a sibling_ref twelve days older than the one the
@@ -224,8 +222,8 @@ class Sync(unittest.TestCase):
                 return out
 
             self.assertEqual(run(mid), 0)
-            # A stale review caller shows that a refusal writes no file at all.
-            with open(os.path.join(root, sync.OUTPUTS["hfl-review.yml"]), "a") as fh:
+            # A stale security caller shows that a refusal writes no file at all.
+            with open(os.path.join(root, sync.OUTPUTS["hfl-security.yml"]), "a") as fh:
                 fh.write("# stale\n")
             before = files()
             for ref, why in ((old, "older"), (side, "diverged"), ("d" * 40, "unknown")):
