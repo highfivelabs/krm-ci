@@ -161,6 +161,9 @@ timeout = 180
 # test-only package named on its command line.
 codeql_build = """go build $(go list -f '{{if .GoFiles}}{{.ImportPath}}{{end}}' ./... | grep -v /cmd/fakecloud$)"""
 security_cron = "40 7 * * 1"
+# golangci-lint on ./... loads the whole upstream tree and now takes its whole
+# 15 minutes; lint-weekly.yml there lints everything (HFL-1959).
+lint_packages = "hack/ci/lint-packages.sh"
 
 [[repo]]
 name = "ack-extensions"
